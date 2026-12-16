@@ -36,6 +36,11 @@
 //!   bytes it reads, so the stripe is queued instead, as today: its copy goes
 //!   with the next cut.
 //!
+//! The direct mark proves only the first reader has finished. Another
+//! already executed list can still read the same bytes. In Chaser the
+//! opt-in heap uses the normal upload path until all prior cuts retire.
+//! This does not wait on the CPU or try to infer reads from partial views.
+//!
 //! Title submissions waiting in submit-ahead's line (or held at a memory
 //! wait) are not counted as in flight, on purpose: none of them is cut yet,
 //! so a write in place before their cut reaches each of them whole, and the
@@ -137,6 +142,16 @@ impl Marks {
         verdict
     }
 
+    /// Under the feed lock no newer cut can arrive during this check.
+    /// A later reader need not announce the stripe again. In particular,
+    /// executing a list is not proof that the GPU has read its constants.
+    fn protected(&self, from: usize, to: usize, finished: u64, cut: u64, require_idle: bool) -> Verdict {
+        match self.check(from, to, finished, cut) {
+            Verdict::InPlace if require_idle && finished < cut => Verdict::InFlight,
+            verdict => verdict,
+        }
+    }
+
     /// `[from, to)` written in place with submissions up to `cut` cut: the
     /// next one is the first to see it.
     fn wrote(&self, from: usize, to: usize, cut: u64) {
@@ -212,6 +227,8 @@ pub(super) fn in_use() -> bool {
 /// fill): every stripe waits for its cut.
 pub(super) fn start(heap_len: usize) {
     let _ = MARKS.set(Marks::new(heap_len));
+    #[cfg(feature = "chaser")]
+    tracing::info!("Chaser direct heap requires all previous cuts to retire");
 }
 
 /// Whether a cut submission has not been handed to the card yet (P0,
@@ -231,7 +248,7 @@ pub(super) fn may(from: usize, to: usize) -> bool {
         COUNTS[5].fetch_add((to - from) as u64, Relaxed);
         return false;
     }
-    let verdict = m.check(from, to, crate::host::finished(), CUT.load(Relaxed));
+    let verdict = m.protected(from, to, crate::host::finished(), CUT.load(Relaxed), cfg!(feature = "chaser"));
     let bytes = (to - from) as u64;
     match verdict {
         Verdict::InPlace => {}
@@ -424,6 +441,21 @@ mod tests {
         assert_eq!(m.check(SPAN, SPAN + 16, 12, 12), Verdict::InPlace);
         // A range over two stripes is held by either.
         assert_eq!(m.check(SPAN - 4, SPAN + 4, 11, 12), Verdict::CopyPending);
+    }
+
+    #[test]
+    fn a_later_reader_can_reuse_a_stripe_without_another_write() {
+        let m = Marks::new(2 * SPAN);
+        m.sent([(0, 2 * SPAN as u64)].into_iter(), 1);
+        assert_eq!(m.protected(0, SPAN, 1, 1, true), Verdict::InPlace);
+        m.wrote(0, SPAN, 1);
+        // 2, the first reader, retired. 3 can still read the same bytes.
+        assert_eq!(m.protected(2048, 2112, 2, 3, false), Verdict::InPlace);
+        assert_eq!(m.protected(2048, 2112, 2, 3, true), Verdict::InFlight);
+        assert_eq!(m.protected(2048, 2112, 3, 3, true), Verdict::InPlace);
+        // Waiting for idle does not supersede a pending copy.
+        m.queued(SPAN, SPAN + 4);
+        assert_eq!(m.protected(SPAN - 4, SPAN + 4, 3, 3, true), Verdict::CopyPending);
     }
 
     #[test]

@@ -221,6 +221,48 @@ namespace Chaser
             var metrics=m.Finish(0,p,"17");
             Check(metrics.On("Clean") && metrics.Number("P99Us")==60000 && metrics.Number("Over50")==1 && metrics.Number("Alerts")==3,"session, tails and cooldown");
             metrics["Extra"]="path";metrics["PeakCard"]="=CMD";Check(!Session.Numeric(metrics).Encode().Contains("path")&&!Session.Numeric(metrics).ContainsKey("PeakCard"),"numeric-only CSV");
+            var declined=new Session{Device=true,RenderId="17",Ended=true,Idle=true,Dlss=true};
+            var request=p.Copy();request["Hdr"]="1";request["Reflex"]="boost";
+            declined.Observe("Chaser present block first=1 intervals_us=[33333]");
+            declined.Observe("Reflex: NvAPI_D3D_SetSleepMode refused the low latency mode (status -3: the driver has none)");
+            declined.Observe("swap chain: HDR10 metadata not set");
+            Check(!declined.Reflex && !declined.Hdr,"refused modes are never active");
+            declined.Observe("HDR: Windows display is not in HDR mode; falling back to SDR");
+            var fallback=declined.Finish(0,request,"17");
+            Check(fallback.On("Clean") && fallback.On("Fallback") && fallback.Number("HdrMode")==2 &&
+                fallback.Number("ReflexMode")==4,"clean SDR fallback preserves recovery profile");
+            // Streamline logs marker setup even with low-latency mode off.
+            var stream=new Session{Device=true,RenderId="17",Ended=true,Idle=true,Dlss=true};
+            stream.Observe("Chaser present block first=1 intervals_us=[33333]");
+            stream.Observe("Reflex: through Streamline; the update thread sleeps before each game tick as it says mode=Off");
+            var inactive=stream.Finish(0,request,"17");
+            Check(!stream.Reflex && inactive.Number("ReflexMode")==3 && inactive.On("Fallback"),"markers do not imply active Reflex");
+            stream.Observe("Reflex: through Streamline; mode=On");
+            Check(stream.Reflex && stream.Finish(0,request,"17").On("Fallback"),"plain Reflex does not certify Boost");
+            stream.Observe("Reflex: through Streamline; mode=Boost");
+            var unknownHdr=stream.Finish(0,request,"17");
+            Check(unknownHdr.Number("ReflexMode")==2 && unknownHdr.On("ModeUnknown") && !unknownHdr.On("Fallback"),
+                  "missing HDR receipt keeps the previous recovery profile");
+            stream.Observe("Reflex: through Streamline; mode=Unknown");
+            Check(!stream.Reflex && stream.Finish(0,request,"17").Number("ReflexMode")==0,
+                  "unknown or missing mode clears the prior observation");
+            var observeRequest=request.Copy();observeRequest["Adaptive"]="observe";
+            Check(stream.Finish(0,observeRequest,"17").On("Incomplete"),"missing observer stream is incomplete");
+            var measured=new Session{Device=true,RenderId="17",Ended=true,Idle=true,Dlss=true};
+            measured.Observe("Chaser present block first=1 intervals_us=[33333]");
+            measured.Observe("Reflex: low latency mode on; test boost=true");
+            measured.Observe("swap chain: HDR10 (DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020) active");
+            measured.Observe("Chaser startup finished ms=4023");
+            measured.Observe("Chaser adaptive v2 end=60 ns=270600 peak_ns=11100 flags=["+string.Join(", ",Enumerable.Repeat("0",60))+"]");
+            measured.Observe("Chaser adaptive v2 end_of_trace blocks=1 invalid=false bytes=403200");
+            var state=measured.Finish(0,request,"17");
+            Check(state.On("Reflex") && state.On("Hdr") && state.Number("ReflexMode")==2 && !state.On("Fallback") &&
+                state.Number("WarmMs")==4023 && state.Number("ObserverMeanNs")==4510 && !state.On("Incomplete"),"modes and actual sampling cost");
+            Check(Session.Confirmed(state) && !Session.Confirmed(unknownHdr) && !Session.Confirmed(fallback),
+                  "only confirmed sessions can replace the recovery profile");
+            var dropped=new Session();
+            dropped.Observe("Chaser adaptive v2 end_of_trace blocks=1 invalid=false");
+            Check(dropped.Finish(0,p,"17").On("Incomplete") && !dropped.Observer,"missing samples are not observations");
             var failed=new Session();failed.Fail("gpuLost");failed.Fail("outOfMemory");
             Check(!failed.Finish(1,p,"17").On("Clean") && failed.FirstFailure=="gpuLost","first fault retained");
             var menu=new Session{Device=true,RenderId="17",Suspended=true,Ended=true,Idle=true,RenderW=1280,RenderH=720};
@@ -235,6 +277,9 @@ namespace Chaser
                 !Runtime.CanBind(verified.Concat(new[]{"bound support.dll: 1 missing"})),"version, save identity and required imports");
             s.Install["Game"]=folder;s.Install["Shaders"]=folder;
             Environment.SetEnvironmentVariable("LARP_INPUT_SCRIPT","should not leak");
+            string[] lab={"CHASER_TRIAL_MODE","CHASER_TRIAL_WARM","CHASER_FLIGHT_PREFIX","CHASER_TEMPORAL_GI",
+                "CHASER_TILE_TRACE","CHASER_RT_LIFETIME","CHASER_FRAME_LINKS","CHASER_WARP_COVERAGE"};
+            foreach(string k in lab) Environment.SetEnvironmentVariable(k,"1");
             var info=Runtime.Plan(s,g,m,true);var e=info.EnvironmentVariables;
             Check(e["LARP_INPUT_SCRIPT"]==null && e["CHASER_PORTABLE"]=="1" && e["CHASER_ADAPTER_LUID"]=="17" && !info.UseShellExecute,"process isolation");
             Check(e["CHASER_MIP_PAGES"]=="1" && e["LARP_FRAME_GENERATION"]=="0" && e["CHASER_PRIME_ALLOCATORS"]=="1" && e["LARP_UPSCALER_SCALE"]=="0.6666666666666666","measured reference options");
@@ -242,6 +287,7 @@ namespace Chaser
             {
                 s.Saved=Profiles.Preset(s.Saved,t);
                 var opts=Runtime.Plan(s,g,new Session(),true).EnvironmentVariables;
+                Check(lab.All(k=>opts[k]==null) && opts["LARP_FRAME_WARP"]=="off" && opts["LARP_HEAP_DIRECT"]=="0","lab isolation "+t);
                 Check(opts["LARP_FRAME_RATE"]=="30" && opts["LARP_RT"]=="hardware" && opts["LARP_FRAME_GENERATION"]=="0" &&
                     opts["LARP_UPSCALER_SCALE"]==Profiles.Ratio(s.Saved["Scale"]) && opts["LARP_RESOLUTION"]=="1920x1080","execution plan "+t);
             }

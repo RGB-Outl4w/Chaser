@@ -1,4 +1,4 @@
-# Chaser 1.0.1 · Windows x64
+# Chaser 1.0.2 · Windows x64
 
 [English guide](README.en.md) · [Лицензия](LICENSE.txt) · [Сведения о компонентах](NOTICES.txt)
 

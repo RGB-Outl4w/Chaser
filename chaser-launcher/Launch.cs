@@ -188,8 +188,8 @@ namespace Chaser
                 store.ReadBindings();draft=store.Saved.Copy();
                 if(row.On("Clean"))
                 {
-                    if(!row.On("Unverified"))store.RecordGood();
-                    else statusOverride=T("notEvaluated");
+                    if(Session.Confirmed(row))store.RecordGood();
+                    else statusOverride=T(row.On("Unverified")?"notEvaluated":row.On("Fallback")?"fallbackStatus":"modePending");
                     try { await Task.Run(()=>Runtime.Learn(store,metrics)); }
                     catch(Exception) {statusOverride=T("historyWarning");}
                 }

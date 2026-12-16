@@ -30,7 +30,7 @@ if ($BuildEngine) {
             CARGO_PROFILE_RELEASE_LTO = 'fat'
             CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
             LARP_OPUS_SRC = '..\..\third-party\opus-1.5.2'
-            VODKA_BUILD_ID = 'chaser-portable-8ff9106'
+            VODKA_BUILD_ID = 'chaser-portable-1.0.2'
         }
         Push-Location $root
         try {

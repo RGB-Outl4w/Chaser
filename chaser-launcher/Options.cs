@@ -43,7 +43,8 @@ namespace Chaser
                     entries.Insert(1,Line(T("monitor"),T("monitorHint"),Text(DisplayLabel(),14,Ink,true,true)));
                 }
                 if(key=="image")entries.Add(Line(T("reconstruction"),T("rrHint"),Text(T("value.off"),14,Muted)));
-                if(key=="latency")entries.Add(Line(T("generation"),T("fgHint"),Text(T("nativeOnly"),14,Muted,true,true)));
+                if(key=="latency")entries.Add(Line(T("generation"),T(Gpu==null?"fgUnknown":Gpu.Rtx?"fgHint":"fgOther"),
+                    Text(T("nativeOnly"),14,Muted,true,true)));
                 if(key=="tuning")
                 {
                     entries.Insert(0,Line(T("warmup"),T("warmHint"),Text(T("hybrid"),14,Amber,true,true)));
@@ -145,7 +146,8 @@ namespace Chaser
                         name=date.ToLocalTime().ToString("dd MMM  HH:mm")+"   ·   "+name;
                     var line=T("sessionLine",Num(r,"P99Us",1000),Num(r,"Waits"),Num(r,"WorstWait"),Num(r,"Pressure"));
                     var detail=Act(T(r==latest?"details":"compareLast"),()=>Tell(name,Details(r)+(r==latest?"":"\n\n"+T("latest")+"\n"+Details(latest))));
-                    string result=!r.On("Clean")?"incomplete":r.On("Unverified")?"unverified":"";
+                    string result=!r.On("Clean")?"incomplete":r.On("Unverified")?"unverified":r.On("Fallback")?"modeFallback":
+                        r.On("ModeUnknown") || r.On("Incomplete")?"statusUnknown":"";
                     rows.Add(Line(name+(result==""?"":"   ·   "+T(result)),line,detail,195));
                 }
                 stack.Children.Add(Section(T("history"),rows.ToArray()));
@@ -154,13 +156,29 @@ namespace Chaser
             stack.Children.Add(Text(T("privacyNote"),13,Muted,false,true).Gap(0,12,0,8));
             return Scroll(stack.Gap(0,4,11,10));
         }
+        string ModeReport(Bag row)
+        {
+            if(!row.ContainsKey("ReflexMode"))return ""; // Older, unclassified summaries
+            string mode(string field,string prefix,int maximum)
+            {
+                int code=row.Number(field);
+                return T(code>0 && code<=maximum?prefix+code:"statusUnknown");
+            }
+            string text="\n"+T("observedModes",mode("ReflexMode","reflexState",5),mode("HdrMode","hdrState",4));
+            if(row.Number("WarmMs",-1)>=0)text+="\n"+T("warmCost",Num(row,"WarmMs"));
+            if(row.On("Incomplete"))text+="\n"+T("observerMissing");
+            else if(row.Number("ObserverFrames")>0)text+="\n"+T("observeCost",Num(row,"ObserverFrames"),Num(row,"ObserverMeanNs",1000));
+            if(row.On("Fallback"))text+="\n"+T("fallbackHelp");
+            else if(row.On("ModeUnknown") || row.On("Incomplete"))text+="\n"+T("modePending");
+            return text;
+        }
         string Details(Bag row)
         {
             string n(string key) => row.Number(key)==0 && (key=="PeakCard" || key=="RenderW" || key=="RenderH" || key=="OutputW" || key=="OutputH")?"—":Num(row,key);
             return T("sessionDetails",Num(row,"Duration",1000),Num(row,"StartMs",1000),n("Frames"),
                 Num(row,"P99Us",1000),Num(row,"WorstUs",1000),n("PeakRam"),n("PeakCard"),n("Waits"),n("WorstWait"),
                 n("Pressure"),n("RenderW"),n("RenderH"),n("OutputW"),n("OutputH"),n("Cap"),n("MaxPrep"))
-                +"\n"+T("displayNA")+"\n"+T(row.On("Observer")?"observed":"fixed")+
+                +"\n"+T("displayNA")+"\n"+T(row.On("Observer")?"observed":"fixed")+ModeReport(row)+
                 (row.On("Unverified")?"\n"+T("notEvaluated"):"");
         }
         void ExportMetrics(IEnumerable<Bag> list)

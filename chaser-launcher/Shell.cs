@@ -18,8 +18,8 @@ using static Chaser.Design;
 
 [assembly: AssemblyTitle("Chaser")]
 [assembly: AssemblyProduct("Chaser")]
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.0.2.0")]
+[assembly: AssemblyFileVersion("1.0.2.0")]
 
 namespace Chaser
 {

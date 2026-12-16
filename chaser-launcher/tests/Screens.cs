@@ -59,6 +59,16 @@ namespace Chaser
             foreach(string code in new[]{"en","ru"})
             {
                 lang.Load(code);BuildShell();
+                var row=new Bag { ["ReflexMode"]="4", ["HdrMode"]="2", ["Fallback"]="1", ["WarmMs"]="3840",
+                    ["ObserverFrames"]="120", ["ObserverMeanNs"]="4521", ["Observer"]="1" };
+                string diagnostic=Details(row);
+                Checks.Check(diagnostic.Contains(T("reflexState4")) && diagnostic.Contains(T("hdrState2")) &&
+                    diagnostic.Contains("3840") && diagnostic.Contains(T("fallbackHelp")) && diagnostic.Contains("120") &&
+                    !diagnostic.Contains("{0}") && !diagnostic.Contains("reflexState") && ModeReport(new Bag())=="",
+                    code+" measured mode and fallback details, legacy rows");
+                row["Incomplete"]="1";
+                Checks.Check(ModeReport(row).Contains(T("observerMissing")) && !ModeReport(row).Contains("120"),
+                    code+" hides incomplete sample cost");
                 foreach(int width in new[]{1160,860,1490})
                 {
                     Width=width;Height=width==860?540:width==1490?880:728;Pump();

@@ -1,4 +1,4 @@
-# Chaser 1.0.1 · Windows x64 build
+# Chaser 1.0.2 · Windows x64 build
 
 This is the source companion to the 16 December 2026 portable build. It includes the modified Rust workspace, native support code, the launcher, artwork, default controls, locked dependencies and build scripts. Keep the player ZIP and source archive available together. Neither needs a game installation to compile.
 
