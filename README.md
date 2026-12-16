@@ -7,14 +7,14 @@
 <p align="center"><strong>An Xbox Series compatibility layer for Windows x64</strong></p>
 
 <p align="center">
-  <a href="https://github.com/RGB-Outl4w/Chaser/releases/tag/v1.0.1"><img alt="Release v1.0.1" src="docs/badges/release.svg"></a>
+  <a href="https://github.com/RGB-Outl4w/Chaser/releases/tag/v1.0.2"><img alt="Release v1.0.2" src="docs/badges/release.svg"></a>
   <img alt="Windows 10 and 11 x64" src="docs/badges/windows.svg">
   <img alt="Launcher languages English and Russian" src="docs/badges/languages.svg">
   <a href="LICENSE"><img alt="GPL-3.0-or-later" src="docs/badges/license.svg"></a>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/RGB-Outl4w/Chaser/releases/download/v1.0.1/Chaser-1.0.1-win-x64.zip">Download for Windows</a></strong>
+  <strong><a href="https://github.com/RGB-Outl4w/Chaser/releases/download/v1.0.2/Chaser-1.0.2-win-x64.zip">Download for Windows</a></strong>
   &nbsp; · &nbsp; <a href="chaser-launcher/README.en.md">English guide</a>
   &nbsp; · &nbsp; <a href="chaser-launcher/README.ru.md">Руководство на русском</a>
   &nbsp; · &nbsp; <a href="chaser-launcher/BUILD.md">Build from source</a>
@@ -36,8 +36,10 @@ Supply your own complete, lawfully obtained installation and compatible external
 1. Extract the entire player ZIP into an empty, writable folder on a local SSD, such as `D:\Games\Chaser`. Keep it separate from the source checkout, the game and cloud-synced folders.
 2. Run **Chaser.exe** as a normal user. Switch between English and Russian at the bottom of the sidebar.
 3. Open **Settings**. Select the external executable with **Find game**. Leave its libraries, manifest and archives together.
-4. In **1.0.1**, if shaders are missing, choose **Prepare automatically** and review the download prompt. Chaser verifies and builds the pack locally without installing an SDK. For **1.0.0** or offline setup, follow the [manual instructions](chaser-launcher/README.en.md#external-shader-files) and use **Build shaders** or **Browse**.
+4. If shaders are missing, choose **Prepare automatically** and review the download prompt. Chaser verifies and builds the pack locally without installing an SDK. For **1.0.0** or offline setup, follow the [manual instructions](chaser-launcher/README.en.md#external-shader-files) and use **Build shaders** or **Browse**.
 5. Press **Check again**, resolve any blocking messages, select **Balanced** and press **Play**. The first launch can take longer while caches populate. Use **Alt+F4** for a normal exit and allow the launcher to finish recording the session.
+
+**NVIDIA stability** — If the launcher offers **Apply stability fix**, you can enable a larger shader heap for ChaserHost.exe. This change persists in the NVIDIA application profile. It may require administrator approval. See [setup and rollback](chaser-launcher/README.en.md#nvidia-stability-and-optional-experiments).
 
 **Existing players** should back up saves before first launch. A new instance starts with independent data. **Settings → Use Story data** connects an existing Story profile in place. Both launchers will then write to the same saves. Run only one at a time. If you have already copied your saves into the new instance, leave its storage location unchanged.
 
@@ -64,6 +66,7 @@ These are the tested conditions and prerequisites. Hardware detection alone cann
 
 The presets target **30 rendered FPS**. Each frame has about 33.3 ms at that rate. Scene complexity, cold caches and driver behavior can push frame times higher. Frame Generation and Frame Warp are disabled in the tested configuration. A generated frame does not advance simulation or input.
 
+- **Advanced → Experimental** offers full pipeline precompilation and optional DLSS Frame Generation 2×. Both default to Off. [Runtime requirements and setup](chaser-launcher/README.en.md#nvidia-stability-and-optional-experiments) explain how to supply the optional NVIDIA libraries.
 - **Advanced** lets you preview changes, check dependencies, select an adapter and manage profiles. Keep a working profile while experimenting.
 - **Controls** supports keyboard and mouse, controller input, contextual remapping, prompt overrides and conflict warnings. The in-game control scheme must match the selected layout.
 - **Performance** shows local session results, including frame-time tails, startup, memory peaks and pipeline waits. Compare the same route with the same cache state. The first visit and a warm repeat answer different questions.

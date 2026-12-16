@@ -69,3 +69,18 @@ Exit the game with **Alt+F4** and wait for Chaser to return. Avoid closing proce
 If the selected profile is missing or damaged, Chaser offers to create a copy of the last working profile, or Balanced if you have no working backup. Confirm to review the copy in Settings. Chaser leaves the old file and saves in place and skips direct launch during recovery.
 
 For an upgrade, close both programs and copy the **contents** of the new player folder over the old one. Keep `User`, `Storage` and any external folders. If Chaser reports unexpected engine files, rename only `Engine` to a backup and extract the complete player ZIP again. For a genuinely incompatible cache, **Start a new cache** keeps the old folder on disk and starts a separate cache. Leave room for both. Never ship a used installation, personal logs, game content or saves. The separate source ZIP is for developers.
+
+## NVIDIA stability and optional experiments
+
+On NVIDIA, the launcher checks the driver profile for `ChaserHost.exe`. If the larger shader heap is missing, the launcher offers **Apply stability fix**. You can decline and return to **Settings → NVIDIA stability**. Windows may ask for administrator approval for the profile command. Chaser reads the result back. A missing or unverifiable setting does not block Play.
+
+This workaround helped on one RTX 5060 after repeated DXGI device losses. It cannot prevent every crash. It persists outside the portable folder. To undo, restore your previous application profile or remove only the ChaserHost.exe association from the newly created `larp` profile using a driver profile editor. For an existing custom profile, restore the original value of setting `0x001ABC0F` (the workaround adds bit `0x40000000`). Leave global settings and other applications intact. For a repeat crash, note the exit code and any GetDeviceRemovedReason code in Performance.
+
+Both options below are off by default in **Advanced → Experimental**.
+
+- **Precompile all available pipelines** moves more compilation into loading. It can take several minutes and use several GiB of cache. The available set depends on your previous sessions. Some new variants can still stall. Switch off to resume selective startup without deleting the cache.
+- **DLSS Frame Generation → 2×** requests one generated frame per native frame. Use a GeForce RTX 40 or 50 series, DLSS, Reflex On, a 30 FPS cap, HDR off and VSync off. Check the [official NVIDIA Streamline 2.14.16 SDK and license](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). The portable ZIP omits these optional DLLs. From the SDK's `bin/x64` directory copy only the following six release files to `User/Streamline` beside Chaser.exe. Keep the folder free of other files.
+
+`sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlssg.dll`
+
+The launcher checks all six hashes. If prerequisites fail, Continue uses native frames. Streamline reports do not prove displayed FPS or latency. Watch for visual artifacts, pacing issues and crashes. Choose Off to return to native rendering. Hold Shift while opening Chaser if direct launch is enabled. A 2× request leaves the last verified native recovery profile intact.

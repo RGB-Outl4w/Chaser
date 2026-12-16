@@ -14,6 +14,7 @@ namespace Chaser
         string Label(string key) => T("option."+key);
         string Metric(string key,string value)
         {
+            if (key=="Generation" && value=="2x")return "2×";
             if (key=="Scale")return T("scale."+value);
             if (key=="Texture")return T("texture."+value);
             if (key=="Layout")return T("layout."+value);

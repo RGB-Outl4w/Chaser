@@ -43,11 +43,11 @@ namespace Chaser
                     entries.Insert(1,Line(T("monitor"),T("monitorHint"),Text(DisplayLabel(),14,Ink,true,true)));
                 }
                 if(key=="image")entries.Add(Line(T("reconstruction"),T("rrHint"),Text(T("value.off"),14,Muted)));
-                if(key=="latency")entries.Add(Line(T("generation"),T(Gpu==null?"fgUnknown":Gpu.Rtx?"fgHint":"fgOther"),
-                    Text(T("nativeOnly"),14,Muted,true,true)));
                 if(key=="tuning")
                 {
-                    entries.Insert(0,Line(T("warmup"),T("warmHint"),Text(T("hybrid"),14,Amber,true,true)));
+                    bool full=draft.On("FullPrecompile");
+                    entries.Insert(0,Line(T("warmup"),T(full?"hint.FullPrecompile":"warmHint"),
+                        Text(T(full?"fullWarmup":"hybrid"),14,Amber,true,true)));
                     entries.Add(Line(T("memoryGuard"),T("guardHint"),Text(T("managed"),14,Muted,true)));
                 }
                 if(key=="lab")entries.Add(Line(T("experiments"),T("experimentsHint"),Text(T("unavailable"),14,Muted,true,true)));
@@ -165,6 +165,7 @@ namespace Chaser
                 return T(code>0 && code<=maximum?prefix+code:"statusUnknown");
             }
             string text="\n"+T("observedModes",mode("ReflexMode","reflexState",5),mode("HdrMode","hdrState",4));
+            if(row.On("FgRequested"))text+="\n"+T(row.On("FgReported")?"fgResult":"fgNoResult");
             if(row.Number("WarmMs",-1)>=0)text+="\n"+T("warmCost",Num(row,"WarmMs"));
             if(row.On("Incomplete"))text+="\n"+T("observerMissing");
             else if(row.Number("ObserverFrames")>0)text+="\n"+T("observeCost",Num(row,"ObserverFrames"),Num(row,"ObserverMeanNs",1000));
@@ -178,7 +179,7 @@ namespace Chaser
             return T("sessionDetails",Num(row,"Duration",1000),Num(row,"StartMs",1000),n("Frames"),
                 Num(row,"P99Us",1000),Num(row,"WorstUs",1000),n("PeakRam"),n("PeakCard"),n("Waits"),n("WorstWait"),
                 n("Pressure"),n("RenderW"),n("RenderH"),n("OutputW"),n("OutputH"),n("Cap"),n("MaxPrep"))
-                +"\n"+T("displayNA")+"\n"+T(row.On("Observer")?"observed":"fixed")+ModeReport(row)+
+                +"\n"+T("displayNA")+"\n"+T(row.On("Observer")?"observed":"fixed")+ModeReport(row)+Session.DeviceCodes(row)+
                 (row.On("Unverified")?"\n"+T("notEvaluated"):"");
         }
         void ExportMetrics(IEnumerable<Bag> list)

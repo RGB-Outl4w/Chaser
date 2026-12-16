@@ -55,6 +55,12 @@ namespace Chaser
                 buttons.Add(Act(T("story"),()=>UseStorage(Story)));
             list.Children.Add(Section(T("installation"),Line(T("instance"),T("instanceHint"),install),
                 directory,pack,location,Actions(buttons.ToArray())));
+            if(Gpu?.Vendor==0x10de)
+            {
+                var apply=Act(T("nvApply"),async()=>await OfferProfile());
+                apply.IsEnabled=nvState=="nvMissing";
+                list.Children.Add(Section(T("nvTitle"),Line(T("nvLabel"),T(nvState),apply)));
+            }
             list.Children.Add(SpaceView());
             var profile=Pick(T("profile"),store.ProfileList(),store.ProfileId,id=>{
                 if(!Discard()){Render(true);return;}store.SelectProfile(id);ResetDraft();

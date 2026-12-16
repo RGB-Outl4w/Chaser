@@ -131,6 +131,12 @@ namespace Chaser
                 tick.Start();controller.Start();
                 if (File.Exists(store.Pending)) { failure="interrupted"; RecoverBindingFile(); }
                 await Scan(true);
+                if(nvState=="nvMissing" && failure=="" && !store.Global.On("NvidiaOffered"))
+                {
+                    await OfferProfile();
+                    store.Global["NvidiaOffered"]="1";
+                    store.SaveGlobal();
+                }
                 if(setup || store.Recovered) Navigate("Settings");
                 else if (failure!="") { Navigate("Settings"); Tell(T("recovery"),T(failure)+"\n\n"+T("recoverHint")); }
                 else if(problem=="badGame" || NeedsShaders) Navigate("Settings");

@@ -12,7 +12,7 @@ namespace Chaser
     {
         static int Route(string[] args,Hardware h,Application app)
         {
-            if((args[0]!="route" && args[0]!="setup-only") || args.Length!=5 || !Profiles.Presets.Contains(args[2]))
+            if((args[0]!="fg-route" && args[0]!="route" && args[0]!="setup-only") || args.Length!=5 || !Profiles.Presets.Contains(args[2]))
                 throw new Exception("route requires a tier, script and duration");
             string dir=Path.Combine(Output,"Gameplay");
             if(!File.Exists(Path.Combine(dir,"isolated.txt")) || File.ReadAllText(Path.Combine(dir,"isolated.txt")).Trim()!="Chaser isolated QA")
@@ -21,7 +21,13 @@ namespace Chaser
             if(!Files.Nested(s.DataRoot,dir) || !Directory.Exists(Path.Combine(dir,"isolated","data")))throw new Exception("Missing fixture");
             s.Install["Location"]=Path.Combine(dir,"isolated");s.SaveInstall();
             Files.Plain(s.DataRoot);Files.Plain(s.Data);Files.Plain(s.Cache);
-            var p=Profiles.Preset(s.Saved,args[2]);s.Save(p);
+            var p=Profiles.Preset(s.Saved,args[2]);
+            if(args[0]=="fg-route")
+            {
+                p["Generation"]="2x";
+                if(!Generation.Ready(h.Render("auto"),p,s.User))throw new Exception("Missing verified Streamline");
+            }
+            s.Save(p);
             h.Memory();
             if(h.AvailableRam<18500*Space.MiB || h.Commit<29*Space.GiB)throw new Exception("Guard: wait for memory.");
             var guard = new Shell(s,new Locale("en"));
@@ -84,7 +90,7 @@ namespace Chaser
                     ok=ok && (setupOnly
                         ? row.On("Unverified") && !row.On("Dlss") && !File.Exists(store.LastGood)
                         : row.On("Dlss") && measured==expected && row.Number("OutputW")==1920 && row.Number("OutputH")==1080
-                            && File.Exists(store.LastGood));
+                            && (store.Saved.Get("Generation")=="2x" ? row.On("FgReported") && !File.Exists(store.LastGood) : File.Exists(store.LastGood)));
                     Console.WriteLine($"Verified={ok} setupOnly={setupOnly} render={metrics.RenderId} suspend={metrics.Suspended} end={metrics.Ended} idle={metrics.Idle}");
                     Application.Current.Shutdown(ok?0:1);
                 }

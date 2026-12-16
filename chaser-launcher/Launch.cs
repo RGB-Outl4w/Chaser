@@ -30,6 +30,7 @@ namespace Chaser
                 await Task.Run(()=>{
                     Package.Runtime();
                     hw=Hardware.Discover("");
+                    nvState=Gpu?.Vendor==0x10de?NvidiaProfile.State():"nvUnknown";
                     if(first)
                     {
                         if(store.Install.Get("Shaders")=="")store.Install["Shaders"]=Package.FindPack();
@@ -161,6 +162,8 @@ namespace Chaser
                 if((!Gpu.Name.Contains("RTX 5060") || Gpu.Uma!=0 || Profiles.Classify(prepared)=="Custom") &&
                     !Confirm(T("customHardware"),T("customExplain"),T("continue")))return;
                 if(failure!="" && !Confirm(T("recovery"),T(failure)+"\n\n"+T("tryAgainHint"),T("retry")))return;
+                if(prepared.Get("Generation")=="2x" &&
+                    !Confirm(T("option.Generation"),T(Generation.Ready(Gpu,prepared,store.User)?"fgWarning":"fgMissing"),T("continue")))return;
                 if(!NoOtherGame())return;
                 if(Dirty)store.Save(prepared);
                 undo=null;
@@ -188,14 +191,17 @@ namespace Chaser
                 store.ReadBindings();draft=store.Saved.Copy();
                 if(row.On("Clean"))
                 {
-                    if(Session.Confirmed(row))store.RecordGood();
+                    if(Session.Confirmed(row))
+                    {
+                        if(prepared.Get("Generation")!="2x")store.RecordGood();
+                    }
                     else statusOverride=T(row.On("Unverified")?"notEvaluated":row.On("Fallback")?"fallbackStatus":"modePending");
                     try { await Task.Run(()=>Runtime.Learn(store,metrics)); }
                     catch(Exception) {statusOverride=T("historyWarning");}
                 }
                 File.Delete(store.Pending);
                 space=await Task.Run(()=>Space.Check(store,draft));
-                if(failure!=""){Navigate("Settings");Tell(T("recovery"),T(failure)+"\n\n"+T("recoverHint"));}
+                if(failure!=""){Navigate("Settings");Tell(T("recovery"),T(failure)+Session.DeviceCodes(row)+"\n\n"+T("recoverHint"));}
             }
             catch(Exception ex)
             {

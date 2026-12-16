@@ -36,7 +36,7 @@ namespace Chaser
         static readonly Regex Evaluated = new Regex(@"DLSS: first frame evaluated input=(\d{1,5})x(\d{1,5}) output=(\d{1,5})x(\d{1,5})");
         public static readonly string[] Fields = { "Schema","Duration","StartMs","Frames","AverageUs","P99Us","WorstUs","Over50","Waits","WorstWait",
             "PeakCard","Budget","Pressure","PeakRam","MaxPrep","RenderW","RenderH","OutputW","OutputH","Exit","Clean","Alerts","Observer","Dlss","Hdr","Reflex","Cap","Tier","Error","Unverified",
-            "HdrMode","ReflexMode","WarmMs","ObserverFrames","ObserverMeanNs","Incomplete","Fallback","ModeUnknown" };
+            "HdrMode","ReflexMode","WarmMs","ObserverFrames","ObserverMeanNs","Incomplete","Fallback","ModeUnknown","RemovalReason","FgRequested","FgReported" };
         public static readonly string[] Failures = { "", "gpuLost","outOfMemory","shaderFailure","wrongGpu","wrongScale","unclean","noWindow","noDlss","hostFailure","badGame" };
         static int Num(Match m,int index) => int.Parse(m.Groups[index].Value,CultureInfo.InvariantCulture);
         public void Fail(string cause) { if (FirstFailure=="") FirstFailure=cause; }
@@ -55,13 +55,45 @@ namespace Chaser
                     Notify("lowRam",Clock.ElapsedMilliseconds/1000);
             }
         }
+        int removalReason;
+        bool fgReported;
+        const int DeviceRemoved=unchecked((int)0x887A0005);
+        static readonly Regex ReasonCode=new Regex(@"0x([89a-fA-F][0-9a-fA-F]{7})\b");
+        public static string DeviceCodes(Bag row)
+        {
+            int exit=row.Number("Exit"), reason=row.Number("RemovalReason");
+            if(exit!=DeviceRemoved && reason==0 && row.Number("Error")!=Array.IndexOf(Failures,"gpuLost"))return "";
+            string codes="\nDXGI · Exit 0x"+exit.ToString("X8");
+            if(reason!=0)codes+=" · GetDeviceRemovedReason 0x"+reason.ToString("X8");
+            return codes;
+        }
         public void Observe(string line)
         {
-            if (line==null || line.Length>16384) return;
+            if (line==null) return;
+            // DRED can make this line very long. Retain only the numeric HRESULT.
+            if (line.Contains(" ERROR ") && line.Contains("device removed"))
+            {
+                lock(this)
+                {
+                    Fail("gpuLost");
+                    const string marker="; device removed: ";
+                    int at=line.LastIndexOf(marker,StringComparison.Ordinal);
+                    if(at>=0 && removalReason==0)
+                    {
+                        at+=marker.Length;
+                        int end=line.IndexOf("; ",at,StringComparison.Ordinal);
+                        var match=ReasonCode.Match(line,at,Math.Min(1024,(end<0?line.Length:end)-at));
+                        if(match.Success)int.TryParse(match.Groups[1].Value,NumberStyles.HexNumber,CultureInfo.InvariantCulture,out removalReason);
+                    }
+                }
+                return;
+            }
+            if (line.Length>16384) return;
             lock(this)
             {
-                if (line.Contains(" ERROR ") && line.Contains("device removed")) Fail("gpuLost");
-                else if (line.Contains("E_OUTOFMEMORY") || line.Contains("0x8007000E")) Fail("outOfMemory");
+                if(line.Contains("DLSS frame generation: running") && line.Contains("presented_each=2") && line.Contains("status=0x0"))fgReported=true;
+                if (line.Contains("E_OUTOFMEMORY") || line.Contains("0x8007000E")) Fail("outOfMemory");
+
                 else if (line.Contains("shader replacement refused") || line.Contains("shader replacement not used")) Fail("shaderFailure");
                 else if (line.Contains("DLSS: a call failed")) Fail("noDlss");
                 else if (line.Contains("Chaser render adapter luid="))
@@ -218,7 +250,7 @@ namespace Chaser
             // good profile until we have observed the requested renderer.
             bool unverified=intervals==0 || (profile.Get("Upscaler")=="dlss" && !Dlss);
             if(unverified)RenderW=RenderH=0;
-            if (exit!=0) Fail("hostFailure");
+            if (exit!=0) Fail(exit==DeviceRemoved?"gpuLost":"hostFailure");
             if (!Device || (intervals==0 && !Ended)) Fail("noWindow");
             if (!Ended || !Idle) Fail("unclean");
             string requested=profile.Get("Reflex","off");
@@ -232,7 +264,7 @@ namespace Chaser
                 FirstFailure==""?1:0,alerts,Observer?1:0,Dlss?1:0,Hdr?1:0,Reflex?1:0,profile.Number("Cap"),
                 Array.IndexOf(Profiles.Presets,Profiles.Classify(profile)),Array.IndexOf(Failures,FirstFailure),unverified?1:0,
                 hdrMode,reflexMode,warmMs,observedFrames,observedFrames>0 && !partial?observedNs/observedFrames:0,
-                partial?1:0,fallback?1:0,unknown?1:0};
+                partial?1:0,fallback?1:0,unknown?1:0,removalReason,profile.Get("Generation")=="2x"?1:0,fgReported?1:0};
             var b=new Bag();
             for(int i=0;i<Fields.Length;i++) b[Fields[i]]=values[i].ToString(CultureInfo.InvariantCulture);
             return b;

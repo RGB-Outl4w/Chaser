@@ -151,6 +151,14 @@ namespace Chaser
             language.SelectedIndex=0;Pump();
             Checks.Check(lang.Code=="en" && title.Text=="Presets" && store.Global.Get("Language")=="en","language picker persists and rebuilds");
             Navigate("Advanced");Pump();
+            FindField(pane,Label("Generation")).SelectedIndex=1;Pump();
+            Checks.Check(Dirty && draft.Get("Generation")=="2x","experimental 2x selection");
+            Revert();Pump();
+            Checks.Check(!Dirty && draft.Get("Generation")=="off","native by default");
+            FindField(pane,Label("FullPrecompile")).SelectedIndex=1;Pump();
+            Checks.Check(Dirty && draft.On("FullPrecompile"),"enable full preparation in Advanced");
+            Revert();Pump();
+            Checks.Check(!Dirty && !draft.On("FullPrecompile"),"undo full preparation");
             var scale=FindField(pane,Label("Upscaler"));
             scale.SelectedIndex=1;Pump();
             Checks.Check(Dirty && FindField(pane,Label("Model"))==null && status.Text==T("changed"),"inapplicable model disabled");

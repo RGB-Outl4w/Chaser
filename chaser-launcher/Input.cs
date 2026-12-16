@@ -165,7 +165,14 @@ namespace Chaser
             try{return w.ShowDialog()==true;}
             finally {modal=false;dialog=null;}
         }
-        bool Confirm(string heading,string body,string yes)=>Dialog(heading,body,yes);
+        bool Confirm(string heading,string body,string yes)
+        {
+#if TESTS
+            if(testRoute && store.Saved.Get("Generation")=="2x" &&
+                (heading==T("customHardware") || body==T("fgWarning")))return true;
+#endif
+            return Dialog(heading,body,yes);
+        }
         void Tell(string heading,string body)=>Dialog(heading,body,T("ok"),null,false);
         string Ask(string heading,string body,string value)
         {

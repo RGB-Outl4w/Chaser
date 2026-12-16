@@ -54,6 +54,8 @@ namespace Chaser
             new Option("tuning","Skip","1|0"),
             new Option("lab","Adaptive","off|observe","CHASER_ADAPTIVE"),
             new Option("lab","Panel","0|1"),
+            new Option("lab","Generation","off|2x"),
+            new Option("lab","FullPrecompile","0|1"),
             new Option("lab","Queries","0|1","CHASER_QUERY_POOL"),
             new Option("input","Layout","Hybrid|Standard|Rdr2|Stock"),
             new Option("input","Prompts","auto|keys|xbox|playstation","LARP_PROMPTS"),

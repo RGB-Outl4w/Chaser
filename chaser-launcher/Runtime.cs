@@ -72,11 +72,17 @@ namespace Chaser
                     e[o.Variable]=b[o.Key];
             if (b["Upscaler"]=="dlss") e["LARP_UPSCALER_SCALE"]=Profiles.Ratio(b["Scale"]);
             e["LARP_RR"]="off";
-            e["LARP_FRAME_GENERATION"]="0";
+            bool fg=execute && b.Get("Generation")=="2x" && Generation.Ready(gpu,b,store.User);
+            e["LARP_FRAME_GENERATION"]=fg?"2":"0";
+            if(fg)
+            {
+                e["LARP_FRAME_GENERATOR"]="dlss";
+                e["LARP_STREAMLINE_DIR"]=Path.Combine(store.User,"Streamline");
+            }
             e["LARP_XESS_FG"]="0";
             e["LARP_FRAME_WARP"]="off";
             if (b.On("Panel")) e["LARP_OVERLAY_THEME"]="chaser";
-            e["LARP_LAZY_PIPELINES"]="1";
+            e["LARP_LAZY_PIPELINES"]=execute && b.On("FullPrecompile") ? "0" : "1";
             e["LARP_WAIT_PIPELINES"]="1";
             e["LARP_QUAD_VARIANT_WAIT"]="1";
             e["LARP_HITCH_MS"]="45";

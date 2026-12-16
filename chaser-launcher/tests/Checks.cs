@@ -95,6 +95,13 @@ namespace Chaser
         public static int Summary(){Console.WriteLine("Checks passed "+passed);return 0;}
         static void Unit()
         {
+            int runs=0;
+            Check(NvidiaProfile.Apply(()=>"nvActive",admin=>++runs)=="nvActive" && runs==0,"active NVIDIA profile untouched");
+            Check(NvidiaProfile.Apply(()=>"nvUnknown",admin=>++runs)=="nvUnknown" && runs==0,"unknown profile untouched");
+            Check(NvidiaProfile.Apply(()=>runs==2?"nvActive":"nvMissing",admin=>{runs++;return admin?0:2;})=="nvActive" && runs==2,"permission retry and readback");
+            runs=0;
+            Check(NvidiaProfile.Apply(()=>"nvMissing",admin=>{runs++;return 0;})=="nvMissing" && runs==1,"do not trust command success alone");
+            Console.WriteLine("Driver readback "+NvidiaProfile.State());
             var staging=Path.Combine(Output,"cancel-"+Files.Id());
             var invalid=Path.Combine(Output,"invalid-"+Files.Id()+".bin");
             File.WriteAllText(invalid,"not a compiler");
@@ -263,6 +270,14 @@ namespace Chaser
             var dropped=new Session();
             dropped.Observe("Chaser adaptive v2 end_of_trace blocks=1 invalid=false");
             Check(dropped.Finish(0,p,"17").On("Incomplete") && !dropped.Observer,"missing samples are not observations");
+            var removed=new Session();
+            removed.Observe(" ERROR host GPU device removed "+new string('x',17000)+"; device removed: test (0x887A0006); debug layer: private");
+            var gpuRow=Session.Numeric(removed.Finish(unchecked((int)0x887A0005),p,"17"));
+            Check(Session.DeviceCodes(gpuRow)=="\nDXGI · Exit 0x887A0005 · GetDeviceRemovedReason 0x887A0006","numeric GPU reason from long removal message");
+            var noReason=new Session();
+            noReason.Observe(" ERROR device removed; device removed: unknown; debug layer: 0x887A0007");
+            Check(Session.DeviceCodes(noReason.Finish(unchecked((int)0x887A0005),p,"17"))=="\nDXGI · Exit 0x887A0005","do not guess a reason from debug text");
+            Check(Session.DeviceCodes(new Bag())=="","legacy session without GPU codes");
             var failed=new Session();failed.Fail("gpuLost");failed.Fail("outOfMemory");
             Check(!failed.Finish(1,p,"17").On("Clean") && failed.FirstFailure=="gpuLost","first fault retained");
             var menu=new Session{Device=true,RenderId="17",Suspended=true,Ended=true,Idle=true,RenderW=1280,RenderH=720};
@@ -280,9 +295,27 @@ namespace Chaser
             string[] lab={"CHASER_TRIAL_MODE","CHASER_TRIAL_WARM","CHASER_FLIGHT_PREFIX","CHASER_TEMPORAL_GI",
                 "CHASER_TILE_TRACE","CHASER_RT_LIFETIME","CHASER_FRAME_LINKS","CHASER_WARP_COVERAGE"};
             foreach(string k in lab) Environment.SetEnvironmentVariable(k,"1");
+            Environment.SetEnvironmentVariable("LARP_LAZY_PIPELINES","0");
             var info=Runtime.Plan(s,g,m,true);var e=info.EnvironmentVariables;
+            Check(e["LARP_LAZY_PIPELINES"]=="1","selective startup by default");
+            s.Saved["FullPrecompile"]="1";
+            var full=Runtime.Plan(s,g,new Session(),true).EnvironmentVariables;
+            Check(full["LARP_LAZY_PIPELINES"]=="0" && full["LARP_WAIT_PIPELINES"]=="1" &&
+                full["LARP_QUAD_VARIANT_WAIT"]=="1","full startup keeps draw waits");
+            Check(Runtime.Plan(s,g,null,false).EnvironmentVariables["LARP_LAZY_PIPELINES"]=="1","preflight stays selective");
+            Check(Profiles.Import(Profiles.Export(s.Saved)).On("FullPrecompile"),"full startup profile round trip");
+            s.Saved["FullPrecompile"]="0";
+            Check(Runtime.Plan(s,g,new Session(),true).EnvironmentVariables["LARP_LAZY_PIPELINES"]=="1","restore selective startup");
+            Environment.SetEnvironmentVariable("LARP_LAZY_PIPELINES",null);
             Check(e["LARP_INPUT_SCRIPT"]==null && e["CHASER_PORTABLE"]=="1" && e["CHASER_ADAPTER_LUID"]=="17" && !info.UseShellExecute,"process isolation");
             Check(e["CHASER_MIP_PAGES"]=="1" && e["LARP_FRAME_GENERATION"]=="0" && e["CHASER_PRIME_ALLOCATORS"]=="1" && e["LARP_UPSCALER_SCALE"]=="0.6666666666666666","measured reference options");
+            s.Saved["Generation"]="2x";
+            Check(Generation.Eligible(g,s.Saved) && !Generation.Eligible(igpu,s.Saved),"2x NVIDIA eligibility");
+            var native=Runtime.Plan(s,g,new Session(),true).EnvironmentVariables;
+            Check(native["LARP_FRAME_GENERATION"]=="0" && native["LARP_STREAMLINE_DIR"]==null,"missing Streamline stays native");
+            var sample=new Session();
+            sample.Observe("DLSS frame generation: running status=0x0 presented_each=2 most_generated=1");
+            Check(sample.Finish(0,s.Saved,g.Id).On("FgReported"),"Streamline telemetry");
             foreach (var t in Profiles.Presets)
             {
                 s.Saved=Profiles.Preset(s.Saved,t);
