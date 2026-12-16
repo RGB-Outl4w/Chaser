@@ -91,19 +91,44 @@ namespace Chaser
             foreach(string file in Directory.GetFiles(folder)) { Files.Plain(file);File.Delete(file); }
             Directory.Delete(folder);
         }
-        public static string MakePack(string archive,string parent,Action<int,int> progress,CancellationToken cancel)
+        static void CheckDestination(string parent)
         {
-            string compiler=Compiler();
             if(Files.InCheckout(parent) || Files.Nested(parent,Files.Root))throw new InvalidDataException("unsafePath");
+            Files.PlainParents(parent);
+        }
+        static void CheckScratch(string parent)
+        {
             if(Space.Available(parent,out _)<512*Space.MiB)throw new InvalidDataException("setupDisk");
             Files.Writable(parent);
+        }
+        static string ReadyPack(string parent)
+        {
+            if(!Directory.Exists(parent))return null;
+            foreach(string path in new[]{Path.Combine(parent,"shader-replace")}
+                .Concat(Directory.EnumerateDirectories(parent,"shader-replace-*").Take(16)))
+            {
+                if(!Directory.Exists(path))continue;
+                try { CheckManifest(path,"pack",true);return path; }
+                catch(InvalidDataException) {}
+            }
+            return null;
+        }
+        public static string MakePack(string archive,string parent,Action<int,int> progress,CancellationToken cancel)
+        {
+            cancel.ThrowIfCancellationRequested();
+            CheckDestination(parent);
+            string existing=ReadyPack(parent);
+            if(existing!=null)return existing;
+            CheckScratch(parent);
+            return CompilePack(archive,parent,progress,cancel,Compiler());
+        }
+
+        static string CompilePack(string archive,string parent,Action<int,int> progress,CancellationToken cancel,string compiler)
+        {
+            cancel.ThrowIfCancellationRequested();
             string input=Path.Combine(parent,"source-"+Files.Id()),output=Path.Combine(parent,"output-"+Files.Id());
             string ready=Path.Combine(parent,"shader-replace");
-            if(Directory.Exists(ready))
-            {
-                try { CheckManifest(ready,"pack",true);return ready; }
-                catch(InvalidDataException) { ready+="-"+Files.Id(); } // keep an older or incomplete copy intact
-            }
+            if(Directory.Exists(ready))ready+="-"+Files.Id();
             try
             {
                 Directory.CreateDirectory(input);Directory.CreateDirectory(output);
@@ -137,25 +162,62 @@ namespace Chaser
     {
         CancellationTokenSource building;
         string buildStatus="";
-        async void BuildShaders()
+        double buildFraction;
+        bool NeedsShaders => problem=="badShaders" || problem=="missingSidecar";
+        void BuildShaders()=>StartPreparation(false);
+        void PrepareAutomatically()=>StartPreparation(true);
+
+        async void StartPreparation(bool online)
         {
-            if(busy || scanning || !Confirm(T("buildPack"),T("buildExplain"),T("chooseSource")))return;
-            try { Package.Compiler(); }catch(Exception e){Explain(e);return;}
-            var pick=new Microsoft.Win32.OpenFileDialog{Title=T("chooseSource"),Filter="ZIP|*.zip",CheckFileExists=true};
-            if(pick.ShowDialog(this)!=true)return;
+            if(busy || scanning || modal)return;
+            string path=null,compiler=null;
+            if(online)
+            {
+                compiler=Package.InstalledCompiler();
+                if(compiler==null)
+                {
+                    var terms=Design.Act(T("sdkTerms"),()=>{
+                        try { Process.Start(new ProcessStartInfo("https://aka.ms/WinSDKLicenseURL"){UseShellExecute=true}); }
+                        catch(Exception){Tell(T("attention"),"https://aka.ms/WinSDKLicenseURL");}
+                    });
+                    if(!Dialog(T("prepareAuto"),T("consentTools"),T("acceptDownload"),terms))return;
+                }
+                else if(!Confirm(T("prepareAuto"),T("consentSource"),T("download")))return;
+            }
+            else
+            {
+                if(!Confirm(T("buildPack"),T("buildExplain"),T("chooseSource")))return;
+                try { Package.Compiler(); }catch(Exception e){Explain(e);return;}
+                var pick=new Microsoft.Win32.OpenFileDialog{Title=T("chooseSource"),Filter="ZIP|*.zip",CheckFileExists=true};
+                if(pick.ShowDialog(this)!=true)return;
+                path=pick.FileName;
+            }
+
             busy=true;building=new CancellationTokenSource();
-            buildStatus=T("verifySource");Status();
-            string path=pick.FileName;
+            buildStatus=T("verifySource");buildFraction=0;Status();
+            void Report(string key,int n,int total)=>Dispatcher.Invoke(()=>{
+                buildStatus=key=="compileSource"?T(key,n,total):T(key);
+                if(key=="fetchTools" || key=="fetchSources")
+                    buildStatus+=total>0?"   "+(int)(100.0*n/total)+"%":n>0?"   "+(n/1048576.0).ToString("0.0")+" MiB":"";
+                buildFraction=total>0?(double)n/total:0;
+                Status();
+            });
             try
             {
-                string pack=await Task.Run(()=>Package.MakePack(path,Path.GetDirectoryName(Package.BuiltPack),
-                    (n,total)=>Dispatcher.Invoke(()=>{buildStatus=T("compileSource",n,total);Status();}),building.Token));
-                store.Install["Shaders"]=pack;store.SaveInstall();
+                string parent=Path.GetDirectoryName(Package.BuiltPack);
+                string pack=await Task.Run(()=>online
+                    ? Package.Prepare(parent,compiler,Report,building.Token)
+                    : Package.MakePack(path,parent,(n,total)=>Report("compileSource",n,total),building.Token));
+                building.Token.ThrowIfCancellationRequested();
+                string old=store.Install.Get("Shaders");
+                store.Install["Shaders"]=pack;
+                try {store.SaveInstall();}
+                catch {store.Install["Shaders"]=old;throw;}
             }
             catch(OperationCanceledException) {return;}
             catch(Exception e) {Tell(T("attention"),T(Error(e)));return;}
-            finally {building.Dispose();building=null;busy=false;buildStatus="";Status();}
-            await Scan(false,true,true);
+            finally {building.Dispose();building=null;busy=false;buildStatus="";buildFraction=0;Status();}
+            await Scan(false,false,true);
         }
     }
 }

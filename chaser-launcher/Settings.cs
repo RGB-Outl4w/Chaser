@@ -31,7 +31,15 @@ namespace Chaser
         {
             string Missing(string val)=>val.Length>0?val:T("choose");
             var list=V();
-            if(problem!="" || failure!="")
+            if(failure=="" && space?.Blocked!=true && (problem=="badGame" || NeedsShaders))
+            {
+                bool select=problem=="badGame";
+                var prepare=select?Act(T("locate"),ChooseGame,true,"Folder"):Act(T("prepareAuto"),PrepareAutomatically,true);
+                list.Children.Add(Box(V(Text(T(select?"firstGame":"firstShaders"),19,Amber,true,true),
+                    Text(T(select?"firstGameHint":"firstShadersHint"),14,Ink,false,true).Gap(0,6),
+                    prepare.Gap(0,12,0,0)),"#282331",16).Gap(0,0,0,16));
+            }
+            else if(problem!="" || failure!="")
             {
                 string key=failure!=""?failure:problem;
                 list.Children.Add(Box(V(Text(T(key),16,Amber,true,true),Text(T(failure!=""?"recoverHint":"setupHint"),14,Muted,false,true).Gap(0,5)),"#282331",14).Gap(0,0,0,16));
@@ -40,7 +48,7 @@ namespace Chaser
             var pack=Line(T("pack"),Missing(store.Install.Get("Shaders")),Act(T("browse"),ChooseShaders,false,"Folder"),188);
             var location=Line(T("storage"),store.DataRoot,Act(T("chooseLocation"),ChooseStorage),188);
             var install=Pick(T("instance"),store.Instances(),store.InstanceId,SelectInstance);
-            var buttons=new List<Button> { Act(T("recheck"),async()=>await Scan(false,true,true),true),
+            var buttons=new List<Button> { Act(T("recheck"),async()=>await Scan(false,true,true),!NeedsShaders && problem!="badGame"),
                 Act(T("buildPack"),BuildShaders),
                 Act(T("newInstance"),NewInstance),Act(T("renameInstance"),RenameInstance) };
             if(Directory.Exists(Path.Combine(Story,"data")) && !string.Equals(store.DataRoot,Story,StringComparison.OrdinalIgnoreCase))

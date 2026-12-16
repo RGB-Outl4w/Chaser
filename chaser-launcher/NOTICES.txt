@@ -1,4 +1,4 @@
-CHASER 1.0.0 • Windows x64 • 16 December 2026
+CHASER 1.0.1 • Windows x64 • 16 December 2026
 
 Chaser is a modified VODKA compatibility layer and a separate Windows launcher.
 Chaser and VODKA are distributed under GPL-3.0-or-later. See LICENSE.txt.
@@ -23,3 +23,7 @@ No game installation, game art, save, shader replacement payload, shader cache,
 driver installer, Frame Generation library or external unlocker is supplied.
 References in inherited project credits describe their original projects.
 The component list above applies to this portable build.
+
+Optional setup downloads separate VODKA sources and, when needed, Microsoft Windows SDK compiler tools with user approval.
+https://aka.ms/WinSDKLicenseURL
+https://www.nuget.org/packages/Microsoft.Windows.SDK.CPP/10.0.26100.7705

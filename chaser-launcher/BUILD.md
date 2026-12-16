@@ -1,4 +1,4 @@
-# Chaser 1.0.0 · Windows x64 build
+# Chaser 1.0.1 · Windows x64 build
 
 This is the source companion to the 16 December 2026 portable build. It includes the modified Rust workspace, native support code, the launcher, artwork, default controls, locked dependencies and build scripts. Keep the player ZIP and source archive available together. Neither needs a game installation to compile.
 
@@ -27,6 +27,10 @@ cargo test --locked --lib -p larp-core --features chaser-portable
 The unit harness uses synthetic data. The separate `check`, `ui` and `route` modes need a compatible local development environment. The route harness requires an explicit isolated fixture. Never point it at real saves.
 
 ## External inputs
+
+The optional **Prepare automatically** action fetches the pinned source ZIP after consent. If the installed DXC hashes differ, it requests the x64 redistributable compiler from [Microsoft.Windows.SDK.CPP 10.0.26100.7705](https://www.nuget.org/packages/Microsoft.Windows.SDK.CPP/10.0.26100.7705) after license confirmation. The byte range, full package and three Microsoft tools are pinned in `OnlineSetup.cs`. Change pins together only after checking signatures, reproducing the entire inventory and testing the no-SDK path. No network request is made by the build for shader setup.
+
+The explicit `Checks.exe online <external-test-directory>` test exercises real downloads with the SDK bypassed. Add `installed` to test the matching local compiler. These modes require network access and agreement to the Microsoft SDK terms. Normal unit tests run offline.
 
 There are no replacement programs in the player binary or this source kit. The launcher checks an existing compatible external folder or processes the separately supplied [VODKA source ZIP](https://github.com/skuza-oss/vodka/archive/d29b40a85bc365f48fc734868b724cc357fd8242.zip). The unchanged [replacement sources](https://github.com/skuza-oss/vodka/tree/d29b40a85bc365f48fc734868b724cc357fd8242/shaders/replace) have Git tree `ff309c4195ab0125cd884ad650eb8d0dfd11c126`. See `chaser-launcher/ShaderSetup.cs` for the verified local compilation path, including the conservative optimization flag on one compute program. Only those separate inputs require DXC. The engine's Windows icon build uses the SDK resource compiler.
 

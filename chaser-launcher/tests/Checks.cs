@@ -37,11 +37,39 @@ namespace Chaser
         {
             try
             {
-                if(args.Length<2)throw new Exception("Checks <unit|ui|route|setup-only|check|shaders> <external test folder>");
+                if(args.Length<2)throw new Exception("Checks <unit|ui|route|setup-only|check|shaders|online|tools> <external test folder>");
                 Output=Path.GetFullPath(args[1]);
                 if(Files.InCheckout(Output))throw new Exception("Checks require an external QA directory");
                 Directory.CreateDirectory(Output);
                 if(args[0]=="unit"){Unit();return Summary();}
+                if(args[0]=="online")
+                {
+                    bool installed=args.Length>2 && args[2]=="installed";
+                    string compiler=installed?Package.InstalledCompiler():null;
+                    if(installed && compiler==null)throw new Exception("Test requires exact installed DXC");
+                    var root=Path.Combine(Output,"Шейдеры "+Files.Id());
+                    Directory.CreateDirectory(root);
+                    string old=Path.Combine(root,"shader-replace");Directory.CreateDirectory(old);
+                    File.WriteAllText(Path.Combine(old,"incomplete.txt"),"keep");
+                    var stages=new HashSet<string>();
+                    int compiled=0;
+                    var folder=Package.Prepare(root,compiler,(key,n,total)=>{
+                        if(stages.Add(key))Console.WriteLine(key);
+                        if(key=="compileSource")compiled=n;
+                    },CancellationToken.None);
+                    Check(stages.Contains("fetchSources") && stages.Contains("fetchTools")!=installed,"only expected downloads");
+                    Package.CheckManifest(folder,"pack",true);
+                    Check(compiled==108 && Directory.GetFiles(folder).Length==177,"verified 108 shaders and 69 sidecars");
+                    Check(Directory.GetDirectories(root).Length==2 && File.ReadAllText(Path.Combine(old,"incomplete.txt"))=="keep","staging removed, existing files preserved");
+                    Check(Package.Prepare(root,null,(k,n,t)=>{throw new Exception("unexpected network");},CancellationToken.None)==folder,"reuses verified repaired pack offline");
+                    return Summary();
+                }
+                if(args[0]=="tools")
+                {
+                    var path=Path.Combine(Output,"tools-"+Files.Id());Directory.CreateDirectory(path);
+                    Check(File.Exists(Package.ExtractTools(args[2],path)) && Directory.GetFiles(path).Length==3,"full SDK response works");
+                    return Summary();
+                }
                 if(args[0]=="shaders")
                 {
                     string build=Path.Combine(Output,"pack-source-"+Files.Id());
@@ -67,6 +95,22 @@ namespace Chaser
         public static int Summary(){Console.WriteLine("Checks passed "+passed);return 0;}
         static void Unit()
         {
+            var staging=Path.Combine(Output,"cancel-"+Files.Id());
+            var invalid=Path.Combine(Output,"invalid-"+Files.Id()+".bin");
+            File.WriteAllText(invalid,"not a compiler");
+            Reject(()=>Package.ExtractTools(invalid,staging),"downloadMismatch");
+            Check(!Directory.Exists(staging),"untrusted payload never extracted");
+            using(var cancel=new CancellationTokenSource())
+            {
+                cancel.Cancel();
+                try { Package.Prepare(staging,null,(k,n,t)=>{throw new Exception("unexpected request");},cancel.Token);throw new Exception("not cancelled"); }
+                catch(OperationCanceledException) {Check(!Directory.Exists(staging),"cancel before network");}
+            }
+            using(var cancel=new CancellationTokenSource())
+            {
+                try { Package.Prepare(staging,null,(k,n,t)=>cancel.Cancel(),cancel.Token);throw new Exception("not cancelled"); }
+                catch(OperationCanceledException) {Check(!Directory.EnumerateFileSystemEntries(staging).Any(),"cancel cleans the setup folder");}
+            }
             var a=Bag.Parse(Files.Asset("English"),true);var b=Bag.Parse(Files.Asset("Russian"),true);
             Check(a.Keys.SequenceEqual(b.Keys) && a.Count>400,"locale parity");
             Check(a.Keys.All(k=>Regex.Matches(a[k],@"\{\d+\}").Cast<Match>().Select(m=>m.Value).OrderBy(x=>x)

@@ -197,7 +197,7 @@ namespace Chaser
                     }
             }
             catch (UnauthorizedAccessException) {} catch (IOException) {}
-            try { CheckManifest(BuiltPack,"pack",true);return BuiltPack; }
+            try { return ReadyPack(Path.GetDirectoryName(BuiltPack))??""; }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidDataException) { return ""; }
         }
 

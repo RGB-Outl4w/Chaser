@@ -18,8 +18,8 @@ using static Chaser.Design;
 
 [assembly: AssemblyTitle("Chaser")]
 [assembly: AssemblyProduct("Chaser")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyFileVersion("1.0.1.0")]
 
 namespace Chaser
 {
@@ -133,6 +133,7 @@ namespace Chaser
                 await Scan(true);
                 if(setup || store.Recovered) Navigate("Settings");
                 else if (failure!="") { Navigate("Settings"); Tell(T("recovery"),T(failure)+"\n\n"+T("recoverHint")); }
+                else if(problem=="badGame" || NeedsShaders) Navigate("Settings");
                 else if((quick || store.Global.On("Direct")) && (Keyboard.Modifiers & ModifierKeys.Shift)==0) await Launch();
             };
         }
@@ -267,7 +268,7 @@ namespace Chaser
             if(failure!="")msg=T(failure);
             if(pending && !running)msg=T(scanning?"detecting":"checking");
             if(building!=null)msg=buildStatus;
-            double percent=0;
+            double percent=building!=null?buildFraction:0;
             if(running && metrics!=null)
             {
                 lock(metrics)
@@ -288,7 +289,7 @@ namespace Chaser
             gpuName.Text=Gpu?.Name ?? T("gpuUnknown");
             cpuName.Text=hw?.Cpu ?? T("detecting");
             gpuName.ToolTip=gpuName.Text;cpuName.ToolTip=cpuName.Text;
-            string caption=building!=null?T("cancel"):running?T("returnGame"):issue!="" && !pending?T("setup"):T("play");
+            string caption=building!=null?T("cancel"):running?T("returnGame"):issue!="" && !pending?T(page=="Settings" && issue=="badGame"?"locate":page=="Settings" && NeedsShaders && issue==problem?"prepare": "setup"):T("play");
             if(AutomationProperties.GetName(play)!=caption || !(play.Content is StackPanel))
             {
                 play.Content=H(Icon(building!=null?"Close":"Play",22,"#110E0C").Gap(0,0,11),Text(caption,caption.Length>12?17:23,"#110E0C",true));

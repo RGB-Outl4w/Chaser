@@ -7,14 +7,14 @@
 <p align="center"><strong>An Xbox Series compatibility layer for Windows x64</strong></p>
 
 <p align="center">
-  <a href="https://github.com/RGB-Outl4w/Chaser/releases/tag/v1.0.0"><img alt="Release v1.0.0" src="docs/badges/release.svg"></a>
+  <a href="https://github.com/RGB-Outl4w/Chaser/releases/tag/v1.0.1"><img alt="Release v1.0.1" src="docs/badges/release.svg"></a>
   <img alt="Windows 10 and 11 x64" src="docs/badges/windows.svg">
   <img alt="Launcher languages English and Russian" src="docs/badges/languages.svg">
   <a href="LICENSE"><img alt="GPL-3.0-or-later" src="docs/badges/license.svg"></a>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/RGB-Outl4w/Chaser/releases/download/v1.0.0/Chaser-1.0.0-win-x64.zip">Download for Windows</a></strong>
+  <strong><a href="https://github.com/RGB-Outl4w/Chaser/releases/download/v1.0.1/Chaser-1.0.1-win-x64.zip">Download for Windows</a></strong>
   &nbsp; · &nbsp; <a href="chaser-launcher/README.en.md">English guide</a>
   &nbsp; · &nbsp; <a href="chaser-launcher/README.ru.md">Руководство на русском</a>
   &nbsp; · &nbsp; <a href="chaser-launcher/BUILD.md">Build from source</a>
@@ -27,7 +27,7 @@ Chaser builds on [VODKA](https://github.com/skuza-oss/vodka). Our focus is consi
 
 ## Compatibility today
 
-The architecture can be extended to a variety of games. **Version 1.0.0 supports one tested Xbox Series build.** The loader, import mappings, shader replacements and input profiles still depend on that build. A different executable, region or update can require new engineering and testing. Chaser checks the selected installation before launch.
+The architecture can be extended to a variety of games. **Version 1.0.x supports one tested Xbox Series build.** The loader, import mappings, shader replacements and input profiles still depend on that build. A different executable, region or update can require new engineering and testing. Chaser checks the selected installation before launch.
 
 Supply your own complete, lawfully obtained installation and compatible external shader files. Keep them outside this repository. The player archive contains the launcher and its runtime dependencies. It contains no game, system image, saves, screenshots or compiled replacement pack.
 
@@ -36,7 +36,7 @@ Supply your own complete, lawfully obtained installation and compatible external
 1. Extract the entire player ZIP into an empty, writable folder on a local SSD, such as `D:\Games\Chaser`. Keep it separate from the source checkout, the game and cloud-synced folders.
 2. Run **Chaser.exe** as a normal user. Switch between English and Russian at the bottom of the sidebar.
 3. Open **Settings**. Select the external executable with **Find game**. Leave its libraries, manifest and archives together.
-4. Choose a compatible external shader folder if detection did not find one. The [shader setup guide](chaser-launcher/README.en.md#external-shader-files) covers both an existing pack and local preparation from pinned sources using the Windows SDK.
+4. In **1.0.1**, if shaders are missing, choose **Prepare automatically** and review the download prompt. Chaser verifies and builds the pack locally without installing an SDK. For **1.0.0** or offline setup, follow the [manual instructions](chaser-launcher/README.en.md#external-shader-files) and use **Build shaders** or **Browse**.
 5. Press **Check again**, resolve any blocking messages, select **Balanced** and press **Play**. The first launch can take longer while caches populate. Use **Alt+F4** for a normal exit and allow the launcher to finish recording the session.
 
 **Existing players** should back up saves before first launch. A new instance starts with independent data. **Settings → Use Story data** connects an existing Story profile in place. Both launchers will then write to the same saves. Run only one at a time. If you have already copied your saves into the new instance, leave its storage location unchanged.

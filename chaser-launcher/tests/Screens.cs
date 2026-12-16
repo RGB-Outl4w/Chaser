@@ -80,6 +80,30 @@ namespace Chaser
                         }
                     }
                     Checks.Check(true,code+" "+width+" all tabs via clicks");
+                    foreach(string issue in new[]{"badGame","badShaders"})
+                    {
+                        problem=issue;Navigate("Settings");Pump();
+                        string action=T(issue=="badGame"?"locate":"prepareAuto");
+                        var button=Descendants<Button>(pane).First(b=>AutomationProperties.GetName(b)==action);
+                        Checks.Check(button.IsEnabled && button.IsVisible && button.ActualWidth>0 &&
+                            AutomationProperties.GetName(play)==T(issue=="badGame"?"locate":"prepare"),
+                            code+" setup "+issue+" "+width);
+                        if(width==860 || width==1160)Shot(code+"-"+issue+"-"+width);
+                        if(width==1160 && issue=="badShaders")
+                        {
+                            string before=Files.Hash(store.SettingsFile);
+                            bool asked=false;
+                            Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
+                                if(dialog==null)return;
+                                asked=dialog.Title==T("prepareAuto");
+                                dialog.DialogResult=false;
+                            }));
+                            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+                            Checks.Check(asked && !busy && building==null && Files.Hash(store.SettingsFile)==before,
+                                code+" declining setup keeps settings and starts no work");
+                        }
+                    }
+                    problem="";Navigate("Presets");Pump();
                 }
             }
             var measured=space;

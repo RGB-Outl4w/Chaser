@@ -129,6 +129,11 @@ namespace Chaser
             if((problem=="badGame" || problem=="badShaders" || problem=="missingSidecar" || problem=="bindFailed" ||
                 problem=="badRuntime" || problem=="staleRuntime" || problem=="diskLow") && page!="Settings")
             {Navigate("Settings");return;}
+            if(page=="Settings" && space?.Blocked!=true)
+            {
+                if(problem=="badGame"){ChooseGame();return;}
+                if(NeedsShaders){PrepareAutomatically();return;}
+            }
             if(!NoOtherGame())return;
             if(Dirty && !Confirm(T("savePlay"),Changes(store.Saved,draft),T("savePlay")))return;
             busy=true;Status();

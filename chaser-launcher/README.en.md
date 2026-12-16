@@ -1,4 +1,4 @@
-# Chaser 1.0.0 · Windows x64
+# Chaser 1.0.1 · Windows x64
 
 [Русская инструкция](README.ru.md) · [License](LICENSE.txt) · [Component notices](NOTICES.txt)
 
@@ -7,21 +7,27 @@
 1. **Extract the whole ZIP** into an empty, writable folder on a local SSD, for example `D:\Games\Chaser`. Leave **16 GiB free** for a new instance after extraction. Avoid Program Files, synced folders, the game directory and source checkouts. Keep the files together. Make a shortcut to `Chaser.exe` if you like.
 2. Run **Chaser.exe** as a normal user. Change language at the bottom left. The launcher checks the engine, graphics adapters, primary display, memory, storage, game build and required imports. For setup, open **Settings**.
 3. In **Find game**, select `game_scarlett_master.exe` in your own complete external Series X 1.0.2.1 installation. Keep its manifest, libraries and archives together. The game stays outside Chaser.
-4. Choose the [external shader files](#external-shader-files) if they have not been detected. Use **Check again**. If you already play with Chaser Story, read [Existing progress](#existing-progress) **before pressing Play**.
+4. If shaders are missing, click **Prepare automatically** and review the download prompt. No SDK installation is required. Chaser verifies the result and checks readiness again. See [shader setup](#external-shader-files) for manual options. Existing Story users should read [Existing progress](#existing-progress) **before pressing Play**.
 5. Start with **Balanced** and **Play**. On a new save the game asks for initial preferences, including navigation. Confirm your choice with **Enter** or **A**. A short hold may help. On the notices screen, use the arrows to select Next. Wait for the first loading sequence. Chaser can still compile pipelines while you play. Keep compatible caches for faster subsequent launches.
 
 ### Requirements
 
-Use Windows 10/11 x64 with an AVX2 CPU, current D3D12 drivers, Shader Model 6.6, [.NET Framework 4.8 or later](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) and the [Visual C++ v14 x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). You do not need a developer SDK to play with a matching shader folder.
+Use Windows 10/11 x64 with an AVX2 CPU, current D3D12 drivers, Shader Model 6.6, [.NET Framework 4.8 or later](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) and the [Visual C++ v14 x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). Automatic setup requires internet access only while downloading files.
 
 The tested PC has a Ryzen 7 7800X3D and an RTX 5060 with 8 GiB. The presets use GeForce RTX, DLSS and hardware ray tracing. Pick the discrete adapter in **Advanced** if necessary. Settings lists the rendering device and the GPU driving the primary display separately. For other hardware review the compatibility messages before launching. The game upscaler, Reflex off and RT off are available as custom options where supported. Other GPUs have not been qualified for these presets.
 
 ### External shader files
 
-Chaser contains **no game files or replacement shader payloads**. Keep the external inputs available between launches. There are two ways to set them up.
+Chaser includes no game files or replacement shader payloads. If a valid pack is already selected, keep it in place. You can play offline after setup.
+
+**First installation** — Choose **Settings → Prepare automatically** after selecting the game. With your permission Chaser downloads the pinned VODKA source ZIP from GitHub. It uses a verified local DXC if available. Otherwise, review the [Microsoft SDK terms](https://aka.ms/WinSDKLicenseURL) and click **Accept and download** for a temporary compiler from [Microsoft’s NuGet package](https://www.nuget.org/packages/Microsoft.Windows.SDK.CPP/10.0.26100.7705). No installer, admin access or game upload is needed.
+
+Leave 512 MiB free on the Local AppData drive. Downloads normally total about 24 MiB (12 MiB with a matching SDK). If the server requires the full package, allow about 165 MiB of network traffic. Wait while Chaser checks 183 inputs, compiles 108 shaders and verifies 177 output files. It selects the verified folder automatically. About 7 MiB stays in `%LOCALAPPDATA%\Chaser\ShaderPacks`. Temporary downloads are removed on completion, failure or cancellation.
+
+**If setup stops** — Retry after checking disk space and connectivity to GitHub and NuGet. You can cancel and use either manual option below. A previously selected folder stays intact. The game may still compile its own pipelines on first use.
 
 - **Existing installation** — Chaser looks for a compatible external Story build automatically. Otherwise use **Settings → Browse** and select its `shader-replace` directory. For Story it is usually `%LOCALAPPDATA%\Chaser\Story\<build>\target\chaser\shader-replace`. Use the complete matching set of 108 compiled replacements, 64 `.views` and 5 `.interface` files. A newer unrelated pack may have a different layout.
-- **New installation without a pack** — Use the [matching VODKA source ZIP](https://github.com/skuza-oss/vodka/archive/d29b40a85bc365f48fc734868b724cc357fd8242.zip) and the [Windows SDK](https://learn.microsoft.com/en-us/windows/apps/windows-sdk/downloads) with x64 DirectX tools in `Windows Kits\10\bin\10.0.26100.0\x64`. The tested DXC file version is `1.8.2502.11`. Choose **Settings → Build shaders** and select the source ZIP directly. Chaser checks the expected input hashes, builds locally with the installed compiler and verifies every result before switching. It never runs programs from the ZIP. Leave 512 MiB free on the Local AppData drive for this step. The SDK and source download use additional space. The resulting external pack is about 7 MiB under `%LOCALAPPDATA%\Chaser\ShaderPacks`. Normal play is offline.
+- **Manual ZIP setup** — Use the [matching VODKA source ZIP](https://github.com/skuza-oss/vodka/archive/d29b40a85bc365f48fc734868b724cc357fd8242.zip) and the [Windows SDK](https://learn.microsoft.com/en-us/windows/apps/windows-sdk/downloads) with x64 DirectX tools in `Windows Kits\10\bin\10.0.26100.0\x64`. The tested DXC file version is `1.8.2502.11`. Choose **Settings → Build from ZIP** and select the source ZIP directly. Chaser checks the expected input hashes, builds locally with the installed compiler and verifies every result before switching. It never runs programs from the ZIP. Leave 512 MiB free on the Local AppData drive for this step. The SDK and source download use additional space. The resulting external pack is about 7 MiB under `%LOCALAPPDATA%\Chaser\ShaderPacks`. Normal play is offline.
 
 ### Existing progress
 
