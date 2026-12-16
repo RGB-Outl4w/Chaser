@@ -1,0 +1,65 @@
+# Chaser 1.0.0 · Windows x64
+
+[Русская инструкция](README.ru.md) · [License](LICENSE.txt) · [Component notices](NOTICES.txt)
+
+## First launch
+
+1. **Extract the whole ZIP** into an empty, writable folder on a local SSD, for example `D:\Games\Chaser`. Leave **16 GiB free** for a new instance after extraction. Avoid Program Files, synced folders, the game directory and source checkouts. Keep the files together. Make a shortcut to `Chaser.exe` if you like.
+2. Run **Chaser.exe** as a normal user. Change language at the bottom left. The launcher checks the engine, graphics adapters, primary display, memory, storage, game build and required imports. For setup, open **Settings**.
+3. In **Find game**, select `game_scarlett_master.exe` in your own complete external Series X 1.0.2.1 installation. Keep its manifest, libraries and archives together. The game stays outside Chaser.
+4. Choose the [external shader files](#external-shader-files) if they have not been detected. Use **Check again**. If you already play with Chaser Story, read [Existing progress](#existing-progress) **before pressing Play**.
+5. Start with **Balanced** and **Play**. On a new save the game asks for initial preferences, including navigation. Confirm your choice with **Enter** or **A**. A short hold may help. On the notices screen, use the arrows to select Next. Wait for the first loading sequence. Chaser can still compile pipelines while you play. Keep compatible caches for faster subsequent launches.
+
+### Requirements
+
+Use Windows 10/11 x64 with an AVX2 CPU, current D3D12 drivers, Shader Model 6.6, [.NET Framework 4.8 or later](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) and the [Visual C++ v14 x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). You do not need a developer SDK to play with a matching shader folder.
+
+The tested PC has a Ryzen 7 7800X3D and an RTX 5060 with 8 GiB. The presets use GeForce RTX, DLSS and hardware ray tracing. Pick the discrete adapter in **Advanced** if necessary. Settings lists the rendering device and the GPU driving the primary display separately. For other hardware review the compatibility messages before launching. The game upscaler, Reflex off and RT off are available as custom options where supported. Other GPUs have not been qualified for these presets.
+
+### External shader files
+
+Chaser contains **no game files or replacement shader payloads**. Keep the external inputs available between launches. There are two ways to set them up.
+
+- **Existing installation** — Chaser looks for a compatible external Story build automatically. Otherwise use **Settings → Browse** and select its `shader-replace` directory. For Story it is usually `%LOCALAPPDATA%\Chaser\Story\<build>\target\chaser\shader-replace`. Use the complete matching set of 108 compiled replacements, 64 `.views` and 5 `.interface` files. A newer unrelated pack may have a different layout.
+- **New installation without a pack** — Use the [matching VODKA source ZIP](https://github.com/skuza-oss/vodka/archive/d29b40a85bc365f48fc734868b724cc357fd8242.zip) and the [Windows SDK](https://learn.microsoft.com/en-us/windows/apps/windows-sdk/downloads) with x64 DirectX tools in `Windows Kits\10\bin\10.0.26100.0\x64`. The tested DXC file version is `1.8.2502.11`. Choose **Settings → Build shaders** and select the source ZIP directly. Chaser checks the expected input hashes, builds locally with the installed compiler and verifies every result before switching. It never runs programs from the ZIP. Leave 512 MiB free on the Local AppData drive for this step. The SDK and source download use additional space. The resulting external pack is about 7 MiB under `%LOCALAPPDATA%\Chaser\ShaderPacks`. Normal play is offline.
+
+### Existing progress
+
+A new instance starts with separate saves. **Settings → Use Story data** connects the old `%LOCALAPPDATA%\Chaser\Story\data` and `cache` in place after confirmation. Play will then write to the same saves. Close the other launcher first and back up your data. Choosing a different storage location switches folders without moving, copying or erasing the original. Select an empty folder for a new start or the parent of an existing Chaser `data` and `cache` pair. Keep one storage location per instance.
+
+## Disk space
+
+GiB and MiB use powers of 1024. The installed player files take approximately 94 MiB. The game, driver caches and optional SDK are separate. The first successful file check created about **117 MiB** of cache before Play. Starting the game and stopping in the initial setup menus left about **482 MiB** of cache in total. A real Story installation used **3.25 GiB** including its older launcher build. The figures below describe one established instance and can grow as new areas load.
+
+| Location beside Chaser.exe | Contents | Measured size or allowance |
+|---|---|---|
+| `Engine\` and `Languages\` | Replaceable runtime, licenses and English/Russian strings | About 91 MiB together, included in the download |
+| `User\` | Paths, launcher preferences, profiles, key bindings, last working settings and optional session counters | A few KiB for one profile and three sessions. Allow 128 MiB of free space |
+| `Storage\<id>\data\` | Saves, game settings, temporary state and a short fault category if needed | About 2.3 MiB in Story. Back this up |
+| `Storage\<id>\cache\dstorage\` | Decoded streaming data and its index | 1.67 GiB measured. Default data cap 8 GiB, up to 512 MiB of additions per run |
+| `Storage\<id>\cache\shaders\` | Local shader translations | 0.59 GiB measured |
+| `Storage\<id>\cache\pipelines\` | Compiled pipelines and warmup history | 0.78 GiB measured |
+| `Storage\<id>\cache\images\` | Prepared runtime images | 0.11 GiB measured |
+
+`Storage\<id>` is the default location. With external storage these two subfolders live there instead. Each additional instance can grow independently. The launcher only shows the estimated size of active caches. Backups such as `cache-kept-*` still occupy disk space.
+
+**Space protection** checks the actual storage and settings volumes. A new default instance warns below **16 GiB** and blocks below **4.5 GiB** of available storage. Existing cache data reduces the growth estimate, down to a 4 GiB recommendation and a 2 GiB floor. The settings drive warns below 512 MiB and blocks below 128 MiB. Chaser checks again before starting and warns during play if storage drops below 2 GiB. Save and exit normally if that happens. Chaser never deletes files to make room. These figures are planning margins. Windows, the driver and other applications can also consume space.
+
+For a smaller allowance use **Advanced → Decoded disk cache**. A lower cap leaves existing data intact. Check **Performance** for free space and the current estimate. Close memory-intensive programs if RAM or Windows commit is low. The tested starting point is 18,500 MiB available RAM and 29 GiB free commit.
+
+## Playing and configuring
+
+- **Presets** target 30 rendered FPS with 1080p output, RT and DLSS model M. The measured input sizes were 1120×624 for Performance, 1280×720 for Balanced and 1472×832 for Quality. Clearer detail can cost time and VRAM. A demanding road test averaged about 25 rendered FPS. No generated frames are enabled.
+- **Advanced** shows changes, dependencies, VRAM estimates and reversible reductions. Save before closing or confirm on Play. Changes take effect at the next launch. Observer, query reuse and the Chaser F10 theme are optional experiments. In **Settings** you can duplicate, compare, rename, export and import profiles. Exported profiles omit personal paths, names and saves.
+- **Controls** offers Auto, keyboard and mouse, Xbox or PlayStation prompts. Use Classic in the game for Hybrid or RDR2-inspired and Default for Standard. Choose a context to remap shared actions. With keyboard driving enabled, W/S accelerate and brake. Auto switches icons with input.
+- At player selection, press Enter or A, or click the **PLAYER** prompt. If the screen has just appeared, give it a moment to finish loading. F10 opens and closes the in-game settings panel. The panel uses English in both launcher languages. Change entries marked “launcher” in Chaser before the next start.
+- In the launcher use Tab, arrows, Enter, Esc, Ctrl+1 through Ctrl+5, Ctrl+S, Ctrl+Z and Ctrl+Enter. With an XInput controller use the D-pad, A/B, LB/RB for pages and Start to launch. To bypass **Launch directly**, hold Shift while starting Chaser or run `Chaser.exe --setup`.
+- **Performance** shows local native intervals, p99, long frames, compile waits and sampled memory. Sessions include menus and loading. Display cadence is unmeasured. CSV export contains numeric metrics only. Turn off local history in Settings to stop saving future summaries. No account or automatic uploads.
+
+## Exit, recovery and updates
+
+Exit the game with **Alt+F4** and wait for Chaser to return. Avoid closing processes through Task Manager. An interrupted launch opens recovery. Review **Settings → Last working profile** before applying it. A session closed before renderer verification leaves the previous working profile intact.
+
+If the selected profile is missing or damaged, Chaser offers to create a copy of the last working profile, or Balanced if you have no working backup. Confirm to review the copy in Settings. Chaser leaves the old file and saves in place and skips direct launch during recovery.
+
+For an upgrade, close both programs and copy the **contents** of the new player folder over the old one. Keep `User`, `Storage` and any external folders. If Chaser reports unexpected engine files, rename only `Engine` to a backup and extract the complete player ZIP again. For a genuinely incompatible cache, **Start a new cache** keeps the old folder on disk and starts a separate cache. Leave room for both. Never ship a used installation, personal logs, game content or saves. The separate source ZIP is for developers.

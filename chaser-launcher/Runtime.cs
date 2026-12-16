@@ -1,0 +1,163 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Chaser
+{
+    internal static class Runtime
+    {
+        public static ProcessStartInfo ProcessInfo(string args)
+        {
+            var info=new ProcessStartInfo(Package.Host,args) {
+                UseShellExecute=false, CreateNoWindow=true, WorkingDirectory=Package.Engine,
+                StandardOutputEncoding=Encoding.UTF8, StandardErrorEncoding=Encoding.UTF8,
+                RedirectStandardError=true, RedirectStandardOutput=true
+            };
+            // Environment overrides apply only to this child. Never inherit
+            // captures, input scripts, lab switches or alternate DLL paths.
+            foreach (string key in info.EnvironmentVariables.Keys.Cast<string>().ToArray())
+                if (new[]{"LARP_","CHASER_","VODKA_","RUST_LOG"}.Any(k=>key.StartsWith(k,StringComparison.OrdinalIgnoreCase)))
+                    info.EnvironmentVariables.Remove(key);
+            info.EnvironmentVariables["CHASER_PORTABLE"]="1";
+            info.EnvironmentVariables["LARP_NO_MODS"]="1";
+            info.EnvironmentVariables["LARP_LOG"]="info";
+            info.EnvironmentVariables["NO_COLOR"]="1";
+            return info;
+        }
+        // Only used for non-executing probes. Never kill a running game.
+        public static void WaitProbe(Process p,int timeout)
+        {
+            if (!p.WaitForExit(timeout))
+            {
+                if (!p.HasExited) { p.Kill(); p.WaitForExit(); }
+                throw new InvalidDataException("probeTimeout");
+            }
+            p.WaitForExit(); // drain both async readers
+        }
+        public static string Quote(string path)
+        {
+            if (path.IndexOfAny(new[]{'"','\r','\n','\0'})>=0) throw new InvalidDataException("unsafePath");
+            return "\"" + path.TrimEnd('\\') + "\"";
+        }
+        // The same contract as scripts/chaser.ps1 and chaser-test-data.ps1.
+        // The shipped launcher does not need PowerShell or a personal profile.
+        public static ProcessStartInfo Plan(Store store,Gpu gpu,Session session,bool execute)
+        {
+            var b=store.Saved;
+            Profiles.Validate(b);
+            string game=store.Install.Get("Game");
+            string args="run "+Quote(Path.Combine(game,Package.GameFile))+" --console series-s";
+            if (execute)
+            {
+                args+=" --execute";
+                if (b.Number("Stream")>0) args+=" --stream-budget "+b["Stream"];
+                if (b.Number("Card")>0) args+=" --card-budget "+b["Card"];
+                if (b.On("Skip")) args+=" -- -skipToIIS";
+            }
+            var info=ProcessInfo(args);
+            var e=info.EnvironmentVariables;
+            e["CHASER_ADAPTER_LUID"]=gpu.Id;
+            e["LARP_DATA_DIR"]=store.Data;
+            e["LARP_CACHE_DIR"]=store.Cache;
+            e["LARP_GAME_DIR"]=game;
+            e["LARP_SHADER_REPLACE"]=store.Install["Shaders"];
+            e["LARP_DLSS_PATH"]=Path.Combine(Package.Engine,"dlss");
+            e["LARP_MNK_BINDINGS"]=store.Bindings;
+            foreach (var o in Profiles.Options)
+                if (o.Variable!=null && o.Reason(b)=="" && (b[o.Key]!="auto" || o.Key=="Prompts"))
+                    e[o.Variable]=b[o.Key];
+            if (b["Upscaler"]=="dlss") e["LARP_UPSCALER_SCALE"]=Profiles.Ratio(b["Scale"]);
+            e["LARP_RR"]="off";
+            e["LARP_FRAME_GENERATION"]="0";
+            e["LARP_XESS_FG"]="0";
+            e["LARP_FRAME_WARP"]="off";
+            if (b.On("Panel")) e["LARP_OVERLAY_THEME"]="chaser";
+            e["LARP_LAZY_PIPELINES"]="1";
+            e["LARP_WAIT_PIPELINES"]="1";
+            e["LARP_QUAD_VARIANT_WAIT"]="1";
+            e["LARP_HITCH_MS"]="45";
+            e["LARP_KEPT_MIPS_MB"]="64";
+            e["LARP_ARENA_KEEP"]="64";
+            e["LARP_HEAP_DIRECT"]="0";
+            e["LARP_SEND_AS_PREPARED_MIN_WEIGHT"]="256";
+            e["CHASER_ASYNC_DEPTH"]="both";
+            e["CHASER_DSTORAGE_WRITE_MIB"]="512";
+            e["CHASER_DSTORAGE_QUEUE_MIB"]="32";
+            e["CHASER_INTERVALS"]="1";
+            e["CHASER_STARTUP"]="1";
+            e["CHASER_PRIME_BINDS"]="1";
+            if (b["Upscaler"]=="dlss" && b["Model"]=="M" && b["Scale"]=="quality" && b["Cap"]=="30")
+                foreach(string s in new[]{"RAMP_CACHE","HEAP_INDEX","PRIME_SCRATCH","PRIME_BUFFERS","PRIME_ALLOCATORS","MIP_PAGES"})
+                    e["CHASER_"+s]="1";
+            if (execute)
+            {
+                string warm=session.Learn(Path.Combine(store.Cache,"pipelines","chaser-waits.txt"),false);
+                if (warm.Length>0) e["CHASER_SLOW_KEYS"]=warm;
+            }
+            return info;
+        }
+        public static bool CanBind(IEnumerable<string> lines)
+        {
+            bool correct=false, exe=false, manifest=false;
+            foreach (string line in lines)
+            {
+                if (Regex.IsMatch(line,@"^build\s+Series X 1\.0\.2\.1 \(")) correct=true;
+                if (Regex.IsMatch(line,@"^title\s+7952987A, storage ")) manifest=true;
+                if (!line.StartsWith("bound ",StringComparison.Ordinal)) continue;
+                if (Regex.IsMatch(line,@"\b[1-9]\d* missing")) return false;
+                if (Regex.IsMatch(line,@"^bound\s+game_scarlett_master\.exe:.*\b0 missing\b")) exe=true;
+            }
+            return correct && manifest && exe;
+        }
+        public static void Check(Store store,Gpu gpu)
+        {
+            var summary=new List<string>();
+            using(var proc=new Process {StartInfo=Plan(store,gpu,null,false)})
+            {
+                proc.OutputDataReceived+=(s,e)=> {
+                    if (e.Data!=null && e.Data.Length<512 && (e.Data.StartsWith("build ")||e.Data.StartsWith("title ")||e.Data.StartsWith("bound ")) && summary.Count<128)
+                        summary.Add(e.Data);
+                };
+                proc.ErrorDataReceived+=(s,e)=>{};
+                proc.Start(); proc.BeginOutputReadLine(); proc.BeginErrorReadLine();
+                WaitProbe(proc,60000);
+                if (proc.ExitCode!=0 || !CanBind(summary)) throw new InvalidDataException("bindFailed");
+            }
+        }
+        public static Process Start(ProcessStartInfo info,Session metrics)
+        {
+            var proc=new Process { StartInfo=info };
+            proc.OutputDataReceived+=(s,e)=>{};
+            proc.ErrorDataReceived+=(s,e)=>{ if(e.Data!=null) metrics.Observe(e.Data); };
+            proc.Start(); proc.BeginOutputReadLine(); proc.BeginErrorReadLine();
+            return proc;
+        }
+        public static void Learn(Store store,Session session)
+        {
+            string dir=Path.Combine(store.Cache,"pipelines"), path=Path.Combine(dir,"chaser-waits.txt");
+            if (session.Learn(path,true).Length==0) return;
+            var mem=new Hardware(); mem.Memory();
+            if(mem.AvailableRam<8*Space.GiB || mem.Commit<8*Space.GiB) return;
+            var related=Path.Combine(dir,"chaser-related.txt");
+            if (File.Exists(related) && File.GetLastWriteTimeUtc(related)>=File.GetLastWriteTimeUtc(path)
+                && File.GetLastWriteTimeUtc(related)>=File.GetLastWriteTimeUtc(Package.Host)) return;
+            var keys=new List<string>();
+            using (var proc=new Process {StartInfo=ProcessInfo("related-pipelines "+Quote(dir))})
+            {
+                proc.StartInfo.EnvironmentVariables["LARP_CACHE_DIR"]=store.Cache;
+                proc.StartInfo.EnvironmentVariables["LARP_DATA_DIR"]=store.Data;
+                proc.StartInfo.EnvironmentVariables["LARP_SHADER_REPLACE"]=store.Install.Get("Shaders");
+                proc.OutputDataReceived+=(s,e)=>{ if(e.Data!=null && keys.Count<=64) keys.Add(e.Data); };
+                proc.ErrorDataReceived+=(s,e)=>{};
+                proc.Start(); proc.BeginOutputReadLine(); proc.BeginErrorReadLine();
+                WaitProbe(proc,60000);
+                if (proc.ExitCode==0 && keys.Count<=64 && keys.All(k=>Regex.IsMatch(k,@"^[a-f0-9]{32}\z")))
+                    Files.Write(related,string.Join("\r\n",keys)+(keys.Count>0 ? "\r\n" : ""));
+            }
+        }
+    }
+}

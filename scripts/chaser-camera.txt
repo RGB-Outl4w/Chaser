@@ -1,0 +1,12 @@
+# Isolated diagnostic only. Use the same opening skips as the restart route.
+f150 press A 220
+f900 press A 2800
+f4450 press A 2800
+# Boat camera. Hold neutral before and between sweeps, then reverse.
+f5115 stick r 0.60 0
+f5160 stick r 0 0
+f5220 stick r -0.60 0
+f5265 stick r 0 0
+f5355 stick r 0.45 0.20
+f5400 stick r -0.45 -0.20
+f5445 stick r 0 0

@@ -1,0 +1,135 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace Chaser
+{
+    internal static partial class Checks
+    {
+        static void Ui(Hardware h)
+        {
+            var s=Fresh(Path.Combine(Output,"UI "+Files.Id()));
+            var w=new Shell(s,new Locale("en"));
+            w.VerifyScreens(h);
+            w.Close();
+        }
+    }
+
+    internal sealed partial class Shell
+    {
+        static IEnumerable<T> Descendants<T>(DependencyObject root) where T:DependencyObject
+        {
+            for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)
+            {
+                var kid=VisualTreeHelper.GetChild(root,i);
+                if(kid is T matched)yield return matched;
+                foreach(var child in Descendants<T>(kid))yield return child;
+            }
+        }
+        void Pump()
+        {
+            UpdateLayout();
+            Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));
+            UpdateLayout();
+        }
+        void Shot(string file)
+        {
+            Pump();
+            var element=(FrameworkElement)Content;
+            var bmp=new RenderTargetBitmap((int)element.ActualWidth,(int)element.ActualHeight,96,96,PixelFormats.Pbgra32);
+            bmp.Render(element);
+            var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(bmp));
+            using(var f=File.Create(System.IO.Path.Combine(Checks.Output,file+".png")))enc.Save(f);
+        }
+        internal void VerifyScreens(Hardware h)
+        {
+            loaded=true;hw=h;Package.Inputs(store);space=Space.Check(store,draft);
+            problem=hw.Problem(Gpu,draft);
+            WindowStartupLocation=WindowStartupLocation.Manual;Left=-6000;Top=-5000;
+            ShowInTaskbar=false; ShowActivated=false;
+            Show();Pump();
+            foreach(string code in new[]{"en","ru"})
+            {
+                lang.Load(code);BuildShell();
+                foreach(int width in new[]{1160,860,1490})
+                {
+                    Width=width;Height=width==860?540:width==1490?880:728;Pump();
+                    foreach (string key in pages)
+                    {
+                        nav[key].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        Pump();
+                        if(key!=page || pane.ActualWidth<720 || pane.ActualHeight<400 || !play.IsEnabled)
+                            throw new Exception($"page {key} {pane.ActualWidth} {pane.ActualHeight} {problem}");
+                        if(status.ActualWidth<550 || status.ActualHeight>47 || Grid.GetColumn(status)!=1 || status.Text!=T("ready"))
+                            throw new Exception("Unreadable status "+status.Text);
+                        if(width==1160 || width==860 && code=="ru" && key=="Presets")
+                            Shot(code+"-"+key+"-"+width);
+                        foreach(var text in Descendants<TextBlock>(view))
+                        {
+                            if(!text.IsVisible || text.ActualWidth==0 || string.IsNullOrEmpty(text.Text)) continue;
+                            if(text.Text.StartsWith("option.") || text.Text.StartsWith("hint.") || text.Text.StartsWith("context.") || text.Text.StartsWith("key."))
+                                throw new Exception("missing translation "+text.Text);
+                        }
+                    }
+                    Checks.Check(true,code+" "+width+" all tabs via clicks");
+                }
+            }
+            var measured=space;
+            foreach(string issue in new[]{"badRuntime","badGame","badShaders","missingSidecar","diskLow"})
+            {
+                hw=issue=="badRuntime"?null:h;
+                space=issue=="badRuntime"?null:issue=="diskLow"?Space.Plan(Space.GiB,Space.GiB,0,0,0,0,8):measured;
+                problem=issue;
+                Navigate("Presets");Pump();
+                play.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+                Checks.Check(page=="Settings" && !busy && game==null && status.Text==T(issue) &&
+                    !File.Exists(store.Pending),issue+" routes to setup without starting a game");
+            }
+            hw=h;space=measured;problem="";
+            Navigate("Presets");PadAction(0x200);
+            Checks.Check(page=="Advanced","right shoulder navigation");
+            PadAction(0x100);Checks.Check(page=="Presets","left shoulder navigation");
+            var p=draft.Copy();Change("Scale","ultra");Revert();Checks.Check(p.Same(draft),"exact undo");
+            group="boat";Navigate("Controls");Pump();
+            var scroll=(ScrollViewer)pane.Content;scroll.ScrollToEnd();Pump();Shot("ru-boat");
+            Checks.Check(Descendants<Button>(pane).Any(b=>b.Content as string=="W"),"boat key");
+            var down=FindField(pane,T("context"));
+            DispatchPad(0x1000,down);Pump();
+            DispatchPad(2,down);Pump();
+            Checks.Check(down.IsDropDownOpen && group=="boat","pad browsing does not apply a change");
+            DispatchPad(0x2000,down);Pump();
+            Checks.Check(!down.IsDropDownOpen && group=="boat","pad cancels selection");
+            DispatchPad(0x1000,down);Pump();DispatchPad(2,down);DispatchPad(0x1000,down);Pump();
+            Checks.Check(group=="air","pad confirm changes remapping context");
+            var escape=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(this),0,Key.Escape)
+                {RoutedEvent=Keyboard.PreviewKeyDownEvent};
+            RaiseEvent(escape);Pump();
+            Checks.Check(escape.Handled && page=="Presets","keyboard Escape returns to presets");
+            var language=FindField(view,T("language"));
+            language.SelectedIndex=0;Pump();
+            Checks.Check(lang.Code=="en" && title.Text=="Presets" && store.Global.Get("Language")=="en","language picker persists and rebuilds");
+            Navigate("Advanced");Pump();
+            var scale=FindField(pane,Label("Upscaler"));
+            scale.SelectedIndex=1;Pump();
+            Checks.Check(Dirty && FindField(pane,Label("Model"))==null && status.Text==T("changed"),"inapplicable model disabled");
+            Revert();Pump();
+            Checks.Check(!Dirty && FindField(pane,Label("Model"))!=null && status.Text==T("ready"),"dependencies restored by undo");
+            var saved=store.Saved.Copy();
+            store.RecordGood();
+            new Bag{["Profile"]=store.ProfileId,["Layout"]=saved["Layout"]}.Save(store.Pending);
+            store.WriteBindings();var file=Bag.Read(store.Bindings);file["A"]="J";file.Save(store.Bindings);
+            RecoverBindingFile();
+            Checks.Check(Profiles.Map(draft)["A"]=="J" && Store.LoadProfile(store.LastGood).Same(saved),"interrupted run picks up binding edits and preserves recovery");
+            File.Delete(store.Pending);store.Save(saved);ResetDraft();
+            Navigate("Presets");
+        }
+    }
+}

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chaser · Performance Lab</title><style>{{STYLE}}</style></head>
+<body><header><div class="wrap bar">
+<a class="brand" href="#overview">{{LOGO}}Chaser<span>LAB</span></a>
+<nav aria-label="Sections"><a href="#overview">Overview</a><a href="#runs">Runs</a><a href="#compare">Compare</a><a href="#trends">Trends</a><a href="#fidelity">Fidelity</a><a href="#roadmap">Roadmap</a></nav>
+<div class="local"><i></i><span id="count">Local logs</span><button id="refresh" aria-label="Refresh dashboard" title="Reload latest test data">↻</button></div>
+</div></header>
+<main class="wrap">
+<section class="hero">{{COAST}}<div><div class="eyebrow"><em></em> CHASER &nbsp; / &nbsp; PERFORMANCE LAB</div>
+<h1>Performance overview</h1><p>Ryzen 7 7800X3D <b>·</b> RTX 5060 8 GB <b>·</b> 32 GB RAM</p></div></section>
+<div id="page" aria-live="polite">Loading local runs…</div>
+<footer>Chaser Lab <b> / </b> Local test profile <span>Only completed reporting windows are charted.</span></footer>
+</main><noscript>Open Chaser Lab in a browser with JavaScript enabled to see the run history.</noscript>
+<script>{{APP}}</script><script>{{RUNS}}</script></body></html>

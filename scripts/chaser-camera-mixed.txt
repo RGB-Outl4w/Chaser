@@ -1,0 +1,14 @@
+# Same opening as the original turn. Alternate speeds, then turn diagonally.
+f150 press A 220
+f900 press A 2800
+f4450 press A 2800
+f5123 stick r -0.37 0
+f5161 stick r 0 0
+f5193 stick r 0.78 0
+f5229 stick r 0 0
+f5261 stick r -0.78 0
+f5297 stick r 0.37 0
+f5335 stick r 0 0
+f5371 stick r -0.57 0.24
+f5410 stick r 0.57 -0.24
+f5449 stick r 0 0

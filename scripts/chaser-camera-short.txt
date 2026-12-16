@@ -1,0 +1,17 @@
+# Short pulses, changes of speed without stopping, vertical motion and releases.
+f150 press A 220
+f900 press A 2800
+f4450 press A 2800
+f5130 stick r 0.72 0
+f5142 stick r 0 0
+f5170 stick r -0.72 0
+f5182 stick r 0 0
+f5222 stick r 0 0.48
+f5236 stick r 0 -0.48
+f5250 stick r 0 0
+f5302 stick r -0.44 0
+f5324 stick r -0.67 0
+f5345 stick r 0 0
+f5396 stick r 0.67 0
+f5417 stick r 0.44 0
+f5439 stick r 0 0

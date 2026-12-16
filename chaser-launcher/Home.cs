@@ -1,0 +1,153 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+using static Chaser.Design;
+
+namespace Chaser
+{
+    internal sealed partial class Shell
+    {
+        string Label(string key) => T("option."+key);
+        string Metric(string key,string value)
+        {
+            if (key=="Scale")return T("scale."+value);
+            if (key=="Texture")return T("texture."+value);
+            if (key=="Layout")return T("layout."+value);
+            if (key=="Output")return value.Replace("x"," × ");
+            if (key=="Dead" || key=="Vibration")return value+" %";
+            if (key=="Cache")return value+" GiB";
+            if ((key=="Stream" || key=="Card") && value!="auto")return value+" MiB";
+            if ((key=="White" || key=="Nits") && value!="auto")return value+" "+T("nits");
+            if (key=="Cap")return value+" FPS";
+            if (key=="Workers" || key=="Sensitivity" || key=="AimSensitivity" || (key=="Sharpen" && value!="auto") || key=="Model")return value;
+            if (key=="SprintMode")return T("sprint."+value);
+            string tag="value."+value;
+            return T(tag)==tag?value:T(tag);
+        }
+        FrameworkElement Presets()
+        {
+            string tier=Profiles.Classify(draft);
+            bool rec=tier=="Balanced" && Gpu!=null && Gpu.Name.Contains("RTX 5060") && Gpu.Uma==0 && Gpu.Vram>=7300*Space.MiB;
+            var grid=Rows(-1,15,151);
+            var hero=new Grid();
+            var img=new ImageBrush(art) {Stretch=Stretch.UniformToFill,AlignmentX=AlignmentX.Right,AlignmentY=AlignmentY.Center};
+            var banner=Box(hero,Field,0,13);banner.Background=img;
+            var tint=new Border {CornerRadius=new CornerRadius(12), Background=new LinearGradientBrush(new GradientStopCollection {
+                new GradientStop(Color.FromArgb(110,9,13,24),0),new GradientStop(Color.FromArgb(58,9,13,24),0.38),
+                new GradientStop(Color.FromArgb(0,9,13,24),0.72)},0)};
+            hero.Place(tint);
+            var intro=Text(T(rec?"recommended":tier=="Custom"?"userProfile":"preset").ToUpper(lang.Code=="ru"?new System.Globalization.CultureInfo("ru-RU"):System.Globalization.CultureInfo.InvariantCulture),16,Amber,true);
+            var headline=Text(T("tier."+tier),lang.Code=="ru"?39:47,Ink,true);headline.FontWeight=FontWeights.Bold;
+            var summary=T("nativeTarget",draft["Cap"]);
+            string size=draft["Output"].Split('x')[1]+"p";
+            string up=draft["Upscaler"]=="off"?"TAAU":draft["Scale"]=="native"?"DLAA":"DLSS "+T("scale."+draft["Scale"]);
+            string ray=T(draft["Ray"]=="hardware"?"rtOn":"rtOff");
+            var details=Text(size+"   •   "+up+"   •   "+ray,16,Ink,false,true);
+            details.MaxWidth=590;details.HorizontalAlignment=HorizontalAlignment.Left;
+            var edit=Act(T("customize"),()=>Navigate("Advanced"),false,"Advanced");
+            edit.HorizontalAlignment=HorizontalAlignment.Left;edit.Height=42;
+            edit.Padding=new Thickness(18,6,18,6);edit.BorderBrush=Paint(Ink);edit.Background=Paint("#99121925");
+            var copy=V(intro,headline.Gap(0,1),Text(summary,21,Ink,true).Gap(0,1),details.Gap(0,8),edit.Gap(0,23));
+            copy.VerticalAlignment=VerticalAlignment.Center;
+            hero.Place(copy.Gap(35,0,20));
+            grid.Place(banner);
+            var cards=Cols(-1,14,-1,14,-1);
+            for (int i=0;i<Profiles.Presets.Length;i++)
+            {
+                string key=Profiles.Presets[i];
+                bool chosen=tier==key;
+                var card=Act(T("tier."+key),()=>ApplyPreset(key));
+                card.BorderBrush=Paint(chosen?Amber:"#414D64");card.BorderThickness=new Thickness(chosen?2.3:1.2);
+                card.Padding=new Thickness(0);card.Background=Fade(chosen?"#202637":"#191F2F","#151C2B",75);
+                card.HorizontalContentAlignment=HorizontalAlignment.Stretch;card.VerticalContentAlignment=VerticalAlignment.Stretch;
+                var inside=new Grid();
+                var icon=Icon(new[]{"Speed","Balance","Gem"}[i],44,Amber);
+                icon.HorizontalAlignment=HorizontalAlignment.Left;
+                var n=Text(T("tier."+key),lang.Code=="ru" && key=="Performance"?20:24,Ink,true);n.FontWeight=FontWeights.Bold;
+                var sub=Text(T("desc."+key),lang.Code=="ru"?14:16,Ink,false,true);
+                var column=V(icon,n.Gap(0,6),sub.Gap(0,4));column.VerticalAlignment=VerticalAlignment.Center;
+                inside.Place(column.Gap(22,0,12));
+                if(chosen)
+                {
+                    var tickMark=Box(Icon("Tick",18,"#121111"),Amber,0,15,Amber);
+                    tickMark.Width=tickMark.Height=25;tickMark.HorizontalAlignment=HorizontalAlignment.Right;tickMark.VerticalAlignment=VerticalAlignment.Top;
+                    inside.Place(tickMark.Gap(0,11,11));
+                    AutomationProperties.SetItemStatus(card,T("selected"));
+                }
+                card.Content=inside;
+                card.ToolTip=T("presetTip",Metric("Scale",Profiles.Preset(draft,key)["Scale"]))+
+                    (key=="Balanced"?"\n"+T("roadResult"):"");
+                cards.Place(card,i*2);
+            }
+            grid.Place(cards,0,2);
+            return grid.Gap(0,3,0,10);
+        }
+
+        string Changes(Bag before,Bag after)
+        {
+            var diff=new List<string>();
+            foreach (var o in Profiles.Options)
+                if (before[o.Key]!=after[o.Key])
+                    diff.Add(Label(o.Key)+"   "+Metric(o.Key,before[o.Key])+"  →  "+Metric(o.Key,after[o.Key]));
+            foreach (var layout in Profiles.Layouts)
+            {
+                var a=before.Copy();var b=after.Copy();a["Layout"]=b["Layout"]=layout;
+                var v=Profiles.Map(a);var w=Profiles.Map(b);
+                foreach(var k in v.Keys.Where(k=>k!="Prompts" && v[k]!=w[k]))
+                    diff.Add(Metric("Layout",layout)+" · "+BindingLabel(k)+"   "+v[k]+"  →  "+w[k]);
+            }
+            return string.Join("\n",diff);
+        }
+        void ApplyPreset(string key)
+        {
+            var p=Profiles.Preset(draft,key);
+            if(p.Same(draft)){ Navigate("Advanced");return; }
+            Preview(p,T("tier."+key),T("presetPreview"));
+        }
+        void Preview(Bag proposal,string caption,string about)
+        {
+            string changes=Changes(draft,proposal);
+            if(changes==""){ Tell(caption,T("same"));return; }
+            if(!Confirm(caption,about+"\n\n"+changes,T("apply")))return;
+            undo=draft.Copy();draft=proposal;Render(true);
+        }
+        void Change(string key,string value)
+        {
+            undo=draft.Copy();draft[key]=value;
+            if(key=="Layout")group="general";
+            Render(true);
+        }
+        void Revert()
+        {
+            if(undo==null)return;
+            draft=undo;undo=null;
+            Render(true);
+        }
+        void Save()
+        {
+            store.Save(draft);statusOverride=T("saved");Render(true);
+        }
+        FrameworkElement Toolbar()
+        {
+            var row=Cols(0,-1,0,0,0);
+            row.Place(Text(T("profile"),14,Muted,true).Gap(0,0,11));
+            row.Place(Pick(T("profile"),store.ProfileList(),store.ProfileId,id=>{
+                if(!Discard()){Render(true);return;}
+                store.SelectProfile(id);ResetDraft();
+            }),1).Gap(0,0,9);
+            row.Place(Act(T("manage"),()=>Navigate("Settings")),2).Gap(0,0,9);
+            var back=Act(T("undo"),Revert);back.IsEnabled=undo!=null;row.Place(back,3).Gap(0,0,9);
+            var save=Act(T("save"),Save,true);save.IsEnabled=Dirty;row.Place(save,4);
+            return row.Gap(0,0,0,16);
+        }
+        void ResetDraft()
+        {
+            draft=store.Saved.Copy();undo=null;statusOverride="";group="general";Render();
+        }
+        bool Discard() => !Dirty || Confirm(T("unsaved"),T("discardExplain"),T("discard"));
+    }
+}

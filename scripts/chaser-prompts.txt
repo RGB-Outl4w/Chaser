@@ -1,0 +1,8 @@
+# Isolated opening. Hold confirm during both cutscenes, then let the
+# first boat tutorial appear without dismissing it by accelerating.
+f150 press A 220
+f900 press A 2800
+f4450 press A 2800
+f5860 trigger r 0.75
+f5970 trigger r 0
+f6100 press MENU 160

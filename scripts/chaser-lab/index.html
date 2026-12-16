@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Open Chaser Lab</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="wrap">
+    <article class="panel break">
+      <a class="brand" id="destination"><img src="../chaser-juice.svg" width="46" height="46" alt="">Chaser<span>LAB</span></a>
+      <h1>Open Chaser Lab</h1>
+      <p>Run <code>.\scripts\chaser.ps1 Lab</code> from the project folder, then refresh this page.</p>
+      <p class="info">You can also open <code>%LOCALAPPDATA%\Chaser\test\lab\Chaser-Lab.html</code> directly in your browser.</p>
+    </article>
+  </main>
+  <script>
+    function openLab(url) {
+      if (location.protocol !== 'file:' || !url.startsWith('file:///')) return
+      const target = url + location.search + location.hash
+      document.getElementById('destination').href = target
+      location.replace(target)
+    }
+  </script>
+  <script src="local.js"></script>
+</body>
+</html>

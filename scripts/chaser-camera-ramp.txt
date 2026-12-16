@@ -1,0 +1,18 @@
+# Independent step-downs without a neutral crossing, on both sides.
+f150 press A 220
+f900 press A 2800
+f4450 press A 2800
+f5123 stick r 0.75 0
+f5145 stick r 0.50 0
+f5166 stick r 0.31 0
+f5188 stick r 0 0
+f5212 stick r -0.75 0
+f5234 stick r -0.50 0
+f5255 stick r -0.31 0
+f5277 stick r 0 0
+f5310 stick r 0.66 -0.18
+f5337 stick r 0.39 -0.11
+f5360 stick r 0 0
+f5393 stick r -0.66 0.18
+f5420 stick r -0.39 0.11
+f5443 stick r 0 0

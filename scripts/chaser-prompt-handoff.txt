@@ -1,0 +1,6 @@
+# Stay on the account screen. Each brief trigger selects pad prompts.
+# Use a keyboard direction after the trigger returns to rest.
+f150 trigger r 0.75
+f160 trigger r 0
+f1050 trigger r 0.75
+f1060 trigger r 0

@@ -1,0 +1,25 @@
+CHASER 1.0.0 • Windows x64 • 16 December 2026
+
+Chaser is a modified VODKA compatibility layer and a separate Windows launcher.
+Chaser and VODKA are distributed under GPL-3.0-or-later. See LICENSE.txt.
+The matching source archive accompanies the player ZIP. Keep both available
+together. The launcher includes original landscape artwork and the Chaser icon.
+The local changes cover runtime safeguards, scheduling, controls, diagnostics,
+the launcher and the portable build. They are separate from upstream releases.
+
+VODKA contributors
+https://github.com/skuza-oss/vodka
+LarpCity contributors
+https://github.com/gamingwithhomie69/larpcity
+Chaser includes compatible source adaptations and independently implemented
+changes informed by VODKA through v0.7.6. Source files retain their notices.
+
+The unmodified vendor components have separate license terms.
+Microsoft Direct3D 12 Agility SDK 1.620.2 — Engine\D3D12\LICENSE*.txt
+SDL 3.4.20 — Engine\sdl3-license.txt
+NVIDIA DLSS Super Resolution 310.9.16 — Engine\dlss\LICENSE.txt
+
+No game installation, game art, save, shader replacement payload, shader cache,
+driver installer, Frame Generation library or external unlocker is supplied.
+References in inherited project credits describe their original projects.
+The component list above applies to this portable build.

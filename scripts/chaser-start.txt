@@ -1,0 +1,2 @@
+# One confirm at the start screen. Leave later menus and gameplay alone.
+f150 press A 220

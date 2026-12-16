@@ -1,0 +1,179 @@
+using Microsoft.Win32;
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using static Chaser.Design;
+
+namespace Chaser
+{
+    internal sealed partial class Shell
+    {
+        FrameworkElement Choice(Option o,Bag bindings=null)
+        {
+            string key=o.Key, reason=o.Reason(draft);
+            var active=bindings ?? draft;
+            string current=active.Get(key);
+            var values=o.Values.Contains(current)?o.Values:o.Values.Concat(new[]{current});
+            var field=Pick(Label(key),values.Select(s=>new Item(s,Metric(key,s))),current,v=>{
+                if(bindings==null)Change(key,v);
+                else { undo=draft.Copy(); Profiles.SetBinding(draft,key,v); Render(true); }
+            });
+            field.IsEnabled=reason=="";
+            var saved=bindings==null?store.Saved:Profiles.Map(store.Saved);
+            string hint=reason==""?T("hint."+key):T(reason);
+            if(current!=saved.Get(key))hint+="   ·   "+T("was",Metric(key,saved.Get(key)));
+            bool costly=(key=="Output" && draft["Output"].StartsWith("2560")) ||
+                (key=="Scale" && (current=="native" || current=="ultra")) || (key=="Ray" && current=="hardware") ||
+                (key=="Texture" && current=="0");
+            return Line(Label(key),hint,field,226,costly);
+        }
+        FrameworkElement Advanced()
+        {
+            var stack=V(Toolbar(),Text(T("restart"),14,Muted,false,true).Gap(0,0,0,15),Fit());
+            foreach (string key in new[]{"screen","image","latency","tuning","lab"})
+            {
+                var entries=Profiles.Options.Where(o=>o.Group==key).Select(o=>(UIElement)Choice(o)).ToList();
+                if (key=="screen")
+                {
+                    entries.Insert(0,Line(T("adapter"),T("adapterHint"),AdapterPicker()));
+                    entries.Insert(1,Line(T("monitor"),T("monitorHint"),Text(DisplayLabel(),14,Ink,true,true)));
+                }
+                if(key=="image")entries.Add(Line(T("reconstruction"),T("rrHint"),Text(T("value.off"),14,Muted)));
+                if(key=="latency")entries.Add(Line(T("generation"),T("fgHint"),Text(T("nativeOnly"),14,Muted,true,true)));
+                if(key=="tuning")
+                {
+                    entries.Insert(0,Line(T("warmup"),T("warmHint"),Text(T("hybrid"),14,Amber,true,true)));
+                    entries.Add(Line(T("memoryGuard"),T("guardHint"),Text(T("managed"),14,Muted,true)));
+                }
+                if(key=="lab")entries.Add(Line(T("experiments"),T("experimentsHint"),Text(T("unavailable"),14,Muted,true,true)));
+                stack.Children.Add(Section(T("section."+key),entries.ToArray()));
+            }
+            stack.Children.Add(H(Act(T("revert"),()=>Preview(store.Saved,T("revert"),T("restoreHint"))).Gap(0,0,10),
+                Act(T("restore"),RestoreDefaults)));
+            return Scroll(stack.Gap(0,3,11,14));
+        }
+        FrameworkElement Fit()
+        {
+            long budget=Hardware.BudgetMiB(Gpu,draft);
+            int estimate=Hardware.Estimate(Gpu,draft);
+            bool known=estimate>=0 && budget>0;
+            string value=known?T("fitValue",estimate,budget):T("noEstimate");
+            var header=Cols(-1,0);
+            header.Place(Text(T("fit"),16,Ink,true));
+            header.Place(Text(value,15,known&&estimate>budget?Amber:Muted,true),1);
+            var fit=new Grid { Height=7 };
+            fit.Place(Box(null,"#303D53",0,4,"#303D53"));
+            if(known)
+            {
+                string color=estimate*100>budget*95?Amber:Green;
+                var bar=Box(null,color,0,4,color);bar.HorizontalAlignment=HorizontalAlignment.Left;
+                fit.Place(bar);
+                fit.SizeChanged+=(s,e)=>bar.Width=fit.ActualWidth*Math.Min(1,estimate/(double)budget);
+            }
+            var tail=Cols(-1,0);
+            tail.Place(Text(T(known?"fitHint":"fitUnknownHint"),13,Muted,false,true).Gap(0,0,12));
+            var trim=Act(T("trim"),()=>Preview(Profiles.Trim(draft),T("trim"),T("trimExplain")));
+            trim.IsEnabled=known && !Profiles.Trim(draft).Same(draft);
+            tail.Place(trim,1);
+            return Box(V(header,fit.Gap(0,12,0,12),tail)).Gap(0,0,0,18);
+        }
+        void RestoreDefaults() => Preview(store.Overlay(draft,Profiles.Defaults()),T("restore"),T("restoreHint"));
+        FrameworkElement AdapterPicker()
+        {
+            var list=new List<Item>{new Item("auto",T("systemGpu"))};
+            if(hw!=null)list.AddRange(hw.Adapters.Select(g=>new Item(g.Key,g.Name)));
+            string id=store.Install.Get("Adapter","auto");
+            if(!list.Any(x=>x.Id==id))list.Add(new Item(id,T("gpuUnknown")));
+            return Pick(T("adapter"),list,id,async v=>{
+                store.Install["Adapter"]=v;store.SaveInstall();
+                await Scan(false,true);
+            });
+        }
+        string DisplayLabel() => hw==null ? "—":hw.Width+" × "+hw.Height+"  ·  "+(hw.Hertz>1?hw.Hertz+" Hz":"—");
+        string RenderInfo()
+        {
+            if(Gpu==null)return T("gpuUnknown");
+            string mem=Gpu.Uma==1?T("shared"):Gpu.Uma==0?Space.Size(Gpu.Vram)+" VRAM":T("unknown");
+            return Gpu.Name+"   ·   "+mem+"   ·   "+T("driver")+" "+Gpu.Driver+"\n"+
+                T("support",Gpu.Supported?T("yes"):T("no"),(Gpu.Shader/16)+"."+(Gpu.Shader%16),(Gpu.Dxr/10)+"."+(Gpu.Dxr%10));
+        }
+        FrameworkElement SpaceView()
+        {
+            string line=space==null?T("unknownSpace"):T("spaceLabel",space.Volume,Space.Size(space.Free),Space.Size(space.Current));
+            string detail=space==null?T("checkAgain"):T("spacePlan",Space.Size(space.Hard),Space.Size(space.Target),
+                space.SettingsVolume,Space.Size(space.SettingsFree));
+            string color=space==null||space.Blocked?Red:space.Warn?Amber:Green;
+            return Box(V(Text(line,15,color,true,true),Text(detail,13,Muted,false,true).Gap(0,6),
+                Text(T("spacePolicy"),13,Muted,false,true).Gap(0,4)),"#131D30").Gap(0,0,0,14);
+        }
+        static string Num(Bag item,string key,double divisor=1,string suffix="")
+        {
+            int v=item.Number(key,-1);
+            return v<0?"—":(v/divisor).ToString(divisor==1?"0":"0.00")+suffix;
+        }
+        FrameworkElement Performance()
+        {
+            var stack=V(SpaceView(),Fit());
+            var recent=Session.Recent(store.Metrics);
+            if (recent.Count==0)
+            {
+                stack.Children.Add(Box(V(Text(T("noSessions"),19,Ink,true),Text(T("sessionHint"),14,Muted,false,true).Gap(0,6))));
+            }
+            else
+            {
+                var latest=recent[0];
+                int avg=latest.Number("AverageUs");
+                var top=Cols(-1,-1,-1,-1);
+                string[] tags={"average","tail","hitches","peak"};
+                string[] values={avg>0?(1000000.0/avg).ToString("0.00")+" FPS":"—",
+                    latest.Number("Frames")>0?Num(latest,"P99Us",1000," ms"):"—",Num(latest,"Over50"),
+                    latest.Number("PeakCard")>0?Num(latest,"PeakCard",1," MiB"):"—"};
+                for(int i=0;i<4;i++) top.Place(Box(V(Text(T(tags[i]),13,Muted,false,true),Text(values[i],21,Ink,true).Gap(0,5)),Surface,12).Gap(0,0,i<3?8:0),i);
+                stack.Children.Add(top);
+                stack.Children.Add(Text(T("counterHint"),13,Muted,false,true).Gap(0,9,0,13));
+                var rows=new List<UIElement>();
+                foreach(var current in recent.Take(10))
+                {
+                    var r=current;
+                    var tier=r.Number("Tier",-1);
+                    string name=tier>=0 && tier<3?T("tier."+Profiles.Presets[tier]):T("tier.Custom");
+                    if(DateTime.TryParseExact(r.Get("Time"),"yyyyMMdd-HHmmss-fff",CultureInfo.InvariantCulture,DateTimeStyles.None,out var date))
+                        name=date.ToLocalTime().ToString("dd MMM  HH:mm")+"   ·   "+name;
+                    var line=T("sessionLine",Num(r,"P99Us",1000),Num(r,"Waits"),Num(r,"WorstWait"),Num(r,"Pressure"));
+                    var detail=Act(T(r==latest?"details":"compareLast"),()=>Tell(name,Details(r)+(r==latest?"":"\n\n"+T("latest")+"\n"+Details(latest))));
+                    string result=!r.On("Clean")?"incomplete":r.On("Unverified")?"unverified":"";
+                    rows.Add(Line(name+(result==""?"":"   ·   "+T(result)),line,detail,195));
+                }
+                stack.Children.Add(Section(T("history"),rows.ToArray()));
+                stack.Children.Add(Act(T("exportMetrics"),()=>ExportMetrics(recent)).Gap(0,0,0,12));
+            }
+            stack.Children.Add(Text(T("privacyNote"),13,Muted,false,true).Gap(0,12,0,8));
+            return Scroll(stack.Gap(0,4,11,10));
+        }
+        string Details(Bag row)
+        {
+            string n(string key) => row.Number(key)==0 && (key=="PeakCard" || key=="RenderW" || key=="RenderH" || key=="OutputW" || key=="OutputH")?"—":Num(row,key);
+            return T("sessionDetails",Num(row,"Duration",1000),Num(row,"StartMs",1000),n("Frames"),
+                Num(row,"P99Us",1000),Num(row,"WorstUs",1000),n("PeakRam"),n("PeakCard"),n("Waits"),n("WorstWait"),
+                n("Pressure"),n("RenderW"),n("RenderH"),n("OutputW"),n("OutputH"),n("Cap"),n("MaxPrep"))
+                +"\n"+T("displayNA")+"\n"+T(row.On("Observer")?"observed":"fixed")+
+                (row.On("Unverified")?"\n"+T("notEvaluated"):"");
+        }
+        void ExportMetrics(IEnumerable<Bag> list)
+        {
+            var dlg=new SaveFileDialog { Filter="CSV (*.csv)|*.csv", FileName="Chaser-sessions.csv", AddExtension=true };
+            if(dlg.ShowDialog(this)!=true)return;
+            var rows=new List<string> {string.Join(",",Session.Fields)};
+            foreach(var item in list)
+            {
+                var safe=Session.Numeric(item);
+                rows.Add(string.Join(",",Session.Fields.Select(k=>safe.Get(k))));
+            }
+            Files.Write(dlg.FileName,string.Join("\r\n",rows)+"\r\n");statusOverride=T("exported");Status();
+        }
+    }
+}
