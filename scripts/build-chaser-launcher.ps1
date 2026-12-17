@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$Output = (Join-Path $env:LOCALAPPDATA 'Chaser\LauncherBuild'),
+    [string]$ComponentDirectory,
     [switch]$Tests,
     [switch]$Package,
     [switch]$BuildEngine
@@ -30,7 +31,7 @@ if ($BuildEngine) {
             CARGO_PROFILE_RELEASE_LTO = 'fat'
             CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
             LARP_OPUS_SRC = '..\..\third-party\opus-1.5.2'
-            VODKA_BUILD_ID = 'chaser-portable-1.0.3-dev'
+            VODKA_BUILD_ID = 'chaser-portable-1.0.3'
         }
         Push-Location $root
         try {
@@ -119,7 +120,7 @@ if ($Package) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     Write-ChaserNotices -Root $root -Destination "$out\NOTICES.txt"
     Write-ChaserSourceZip -Root $root -Zip "$out-source.zip" -Inventory @($rows -notlike 'engine|*')
-    Write-ChaserPlayerZip -Folder $out -EngineInventory @($rows -like 'engine|*')
+    Write-ChaserPlayerZip -Folder $out -ComponentDirectory $ComponentDirectory -EngineInventory @($rows -like 'engine|*')
     Get-FileHash -LiteralPath "$out.zip","$out-source.zip"
 }
 Write-Host "Chaser launcher ready in $out"

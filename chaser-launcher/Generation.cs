@@ -43,6 +43,11 @@ namespace Chaser
             }
             catch(Exception){return false;}
         }
+        public string Bundled(string root)
+        {
+            string path=Path.Combine(root,"Components",Folder);
+            return Directory.Exists(path)?path:null;
+        }
         public void Import(string user,string source)
         {
             Files.PlainParents(user);

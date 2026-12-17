@@ -33,8 +33,49 @@ function Write-ChaserNotices {
     [IO.File]::WriteAllText($Destination,$text.ToString(),$utf8)
 }
 
+# Only the fixed production DLLs and accompanying notices enter the ZIP.
+# Archives, developer tools, user settings and installer plugins stay out.
+function Copy-ChaserComponents {
+    param([string]$Directory, [string]$Folder)
+    $pins = [ordered]@{
+        'Streamline\3rd-party-licenses.md' = 'CB251639994465F31D2178C16ACEDF1FF4F9CEF1C370A09782ED36D4C86C1DCA'
+        'Streamline\license.txt' = '7B6F23E7D6F3AD6292F9308D2B42CDC3D82AE4E9B2ABB55F230279D83BEDD43D'
+        'Streamline\nvngx_dlss.license.txt' = '3027F23CA5A46DD9CB8183FBD522983A86F64D7DAAC5982912BF9F214671F294'
+        'Streamline\nvngx_dlssg.dll' = '8D59D49B36410DD6B62FEF2503A5871D347415BD85D943FA0848563A95DD50C7'
+        'Streamline\reflex.license.txt' = 'EBF83C07FB3B2939908C3795D887AFDE3161C89A28BA391724EFC784CE1BDABE'
+        'Streamline\sl.common.dll' = '38EEA3B4209AFC455636EA372B5933D65FCC13BECEC6C84D101DCFC4D8648F75'
+        'Streamline\sl.dlss_g.dll' = '3ED9538DF724993BEA8A050195A6A78B9C8C8A566D5B05ADE477AAB3C390E90F'
+        'Streamline\sl.interposer.dll' = 'B1D7395AEBD7B9722841D64DCF7433680020B6A8E421F851C16D5BA0C2182EDF'
+        'Streamline\sl.pcl.dll' = '5698C38E722318681F215C9FE68E45B9BEDD51378ACC699D8EEE26E961E57770'
+        'Streamline\sl.reflex.dll' = '443577E869352436FF7EC8F4D9C90418D3E95368436CE219261E0F4F07A38122'
+        'FSR\amd_fidelityfx_framegeneration_dx12.dll' = 'E6843252F58B0341A0D80F6A20BC0D840643EE95BC48C22CAC08745344577BB6'
+        'FSR\amd_fidelityfx_loader_dx12.dll' = 'E2191D3C0828BE45EB8AFFD4E3EC0378F2293ADC345B772A7170EDCF3B021ECB'
+        'FSR\amd_fidelityfx_upscaler_dx12.dll' = 'AAD4FCCCCB29084A655F9A4F9F613BD22C8C03FB4A0F8840148CC6543B4CCACE'
+        'FSR\LICENSE.md' = '32357259B965D6A8001E9E508BA60EDA6034027C5923A7D226FFBAFF813C2BFB'
+        'XeSS\libxell.dll' = 'D2030DCD694FDA8F2EC7E044B13E6DB8F0B56D4BA9113A5EFAD334E3F3DED8C7'
+        'XeSS\libxess_fg.dll' = 'EC5E0C65E075570C6EDE72618BB666D0BE0C2E10B2EA9762C0FE8CB8E375AB27'
+        'XeSS\LICENSE.txt' = '784BE42C39A4A4D03CF85D88E15E59D75828FCA773CE45B8DBFFFBD7EAF208DF'
+        'OptiScaler\FTL.TXT' = '08C135755DD589039470F1FDBB400DAAABAAA50D0B366D19CEBFF4D22986BAA1'
+        'OptiScaler\LICENSE' = '3972DC9744F6499F0F9B2DBF76696F2AE7AD8AF9B23DDE66D6AF86C9DFB36986'
+        'OptiScaler\OptiScaler.dll' = 'E2300905B2B7E6E14C8C4B02C0C555C4582FAFC92A2E36E117CE027B7E259D59'
+    }
+    foreach ($item in $pins.GetEnumerator()) {
+        $from = Join-Path $Directory $item.Key
+        $name = 'Components\' + $item.Key
+        $to = Join-Path $Folder $name
+        if ((Get-Item -LiteralPath $from).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link $name" }
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path $to)
+        Copy-Item -LiteralPath $from -Destination $to
+        if ((Get-FileHash -LiteralPath $to -Algorithm SHA256).Hash -ne $item.Value) { throw "Component mismatch $name" }
+        $name
+    }
+    $notice = 'Components\OptiScaler\SOURCE.txt'
+    Copy-Item -LiteralPath "$Folder\NOTICES.txt" -Destination (Join-Path $Folder $notice)
+    $notice
+}
+
 function Write-ChaserPlayerZip {
-    param([string]$Folder, [string[]]$EngineInventory)
+    param([string]$Folder, [string[]]$EngineInventory, [string]$ComponentDirectory)
     $files = @('Chaser.exe','README.en.md','README.ru.md','LICENSE.txt','NOTICES.txt','Languages\en.ini','Languages\ru.ini')
     foreach ($row in $EngineInventory) {
         $parts = $row.Split('|')
@@ -42,9 +83,12 @@ function Write-ChaserPlayerZip {
         if ((Get-FileHash -LiteralPath (Join-Path $Folder $name)).Hash -ne $parts[2]) { throw "Engine changed before packaging $name" }
         $files += $name
     }
+    if ($ComponentDirectory) {
+        $files += @(Copy-ChaserComponents -Directory $ComponentDirectory -Folder $Folder)
+    }
     $actual = @(Get-ChildItem -LiteralPath $Folder -Force -Recurse -File |
         ForEach-Object { $_.FullName.Substring($Folder.Length + 1) })
-    if ($files.Count -ne 15 -or (Compare-Object $actual $files)) { throw 'Unexpected player folder contents.' }
+    if ((Compare-Object $actual $files)) { throw 'Unexpected player folder contents.' }
     $prefix = Split-Path $Folder -Leaf
     $zip = [IO.Compression.ZipFile]::Open("$Folder.zip",[IO.Compression.ZipArchiveMode]::Create)
     try {

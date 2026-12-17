@@ -44,6 +44,13 @@ namespace Chaser
                         Tell(missing.Version,T("fgExisting")+"\n\n"+@"User\"+missing.Folder+"\n"+missing.Names);
                         return;
                     }
+                    string bundle=missing.Bundled(store.Root);
+                    if(bundle!=null)
+                    {
+                        if(!Confirm(missing.Version,T("fgBundled",missing.Folder)+"\n\n"+missing.Names,T("fgUseLocal")))return;
+                        await Task.Run(()=>missing.Import(store.User,bundle));
+                        continue;
+                    }
                     Button site=null;
                     site=Act(T("fgWebsite"),()=>{
                         try {Process.Start(new ProcessStartInfo(missing.Url){UseShellExecute=true});}

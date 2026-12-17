@@ -1,4 +1,4 @@
-# Chaser 1.0.3-dev · Windows x64
+# Chaser 1.0.3 · Windows x64
 
 [Русская инструкция](README.ru.md) · [License](LICENSE.txt) · [Component notices](NOTICES.txt)
 
@@ -84,7 +84,7 @@ Both options below are off by default in **Advanced → Experimental**.
 
 Use **Advanced → Jump to section → Experimental**. Select one 2× method. Keep the 30 FPS cap, HDR off and VSync off. **Review changes** previews compatible settings before you save them. At a 30 FPS input, motion artifacts, lag, uneven pacing and crashes are possible. Start with generation off.
 
-| Method | Input and requirements | Official component and folder to select |
+| Method | Input and requirements | Version and manual import folder |
 |---|---|---|
 | NVIDIA DLSS | GeForce RTX 40/50, DLSS and Reflex On or Boost | [Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) · bin/x64 |
 | AMD FSR | DLSS or FSR upscaling | [FidelityFX SDK 2.4.0](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/signedbin) · Kits/FidelityFX/signedbin |
@@ -93,7 +93,7 @@ Use **Advanced → Jump to section → Experimental**. Select one 2× method. Ke
 
 If the chosen adapter cannot use the preset, **Advanced → Review changes** offers a compatible draft without enabling extra components. On RTX 20/30 start with DLSS model K and try AMD or Intel generation. For other vendors choose **AMD FSR** under Upscaler, disable Reflex and use the FidelityFX setup button. Turn off hardware RT if unsupported. FSR upscaling can also run without generation. DLAA requires DLSS. These combinations need testing on each GPU.
 
-**Check or set up** lists the exact files. Review each project's license and extract the original release separately. Select the folder containing the listed DLLs. Chaser verifies their hashes and copies only those files into its own User folder. Existing valid Streamline installs still work. For a failed verification move the indicated component folder aside and retry. Never place optional DLLs in Engine or the game directory. Do not run OptiScaler's game installer for Chaser. Chaser supplies a restricted configuration for its plugin, keeps ordinary mods off and never combines generators.
+Choose **Check or set up → Use included files**. The Windows ZIP includes all four options in `Components`. Review the license in the indicated subfolder. Chaser verifies the selected DLLs and copies them into `User`. OptiScaler needs two confirmations, one for FidelityFX and one for the plugin. If you built a core-only package, extract the matching official release and select the folder listed above. Existing valid Streamline installs still work. For a failed verification move the indicated component folder aside and retry. Never place optional DLLs in Engine or the game directory. Do not run OptiScaler's game installer for Chaser. Chaser supplies a restricted configuration for its plugin, keeps ordinary mods off and never combines generators.
 
 At launch, unavailable generation can be skipped explicitly. If FSR upscaling itself is missing, install FidelityFX or change Upscaler. **Performance** reports SDK signals separately from native intervals. A loaded plugin or a submitted frame cannot establish displayed cadence or latency. To return to the reference profile, disable generation and use DLSS. Hold Shift when opening Chaser to bypass direct launch.
 

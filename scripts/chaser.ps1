@@ -331,7 +331,7 @@ try {
         }
         if ($Portable) {
             # Keep source, registry and user directory names out of portable diagnostics.
-            $settings.VODKA_BUILD_ID = "chaser-portable-1.0.3-dev"
+            $settings.VODKA_BUILD_ID = "chaser-portable-1.0.3"
             $settings.LARP_OPUS_SRC = '..\..\third-party\opus-1.5.2'
             $settings.RUSTFLAGS = $null
             $settings.CARGO_ENCODED_RUSTFLAGS = @('-C', 'target-cpu=x86-64',

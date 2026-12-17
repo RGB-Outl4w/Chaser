@@ -81,7 +81,11 @@ const APP_NAME: &str = if cfg!(feature = "chaser") {
 };
 
 #[derive(Parser)]
-#[command(name = APP_NAME, version, about = if cfg!(feature = "chaser") {
+#[command(name = APP_NAME, version = if cfg!(feature = "chaser-portable") {
+    env!("VODKA_BUILD_ID").strip_prefix("chaser-portable-").unwrap_or(env!("CARGO_PKG_VERSION"))
+} else {
+    env!("CARGO_PKG_VERSION")
+}, about = if cfg!(feature = "chaser") {
     "Chaser — VODKA for the Ryzen 7 7800X3D and RTX 5060"
 } else {
     "VODKA — Run an Xbox Series title natively on Windows"

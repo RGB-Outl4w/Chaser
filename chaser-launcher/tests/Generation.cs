@@ -99,7 +99,17 @@ namespace Chaser
                 s.Saved["Generation"]=mode;
                 foreach(var c in Generation.Required(s.Saved))
                 {
-                    if(!c.Verified(s.User))c.Import(s.User,Path.Combine(source,c.Folder));
+                    if(!c.Verified(s.User))
+                    {
+                        Check(c.Bundled(s.Root)==null,"no bundle "+c.Version);
+                        string bundleDir=Path.Combine(s.Root,"Components",c.Folder);
+                        Directory.CreateDirectory(bundleDir);
+                        foreach(string name in c.Names.Split('\n'))
+                            File.Copy(Path.Combine(source,c.Folder,name),Path.Combine(bundleDir,name));
+                        File.WriteAllText(Path.Combine(bundleDir,"LICENSE.txt"),"test notice");
+                        c.Import(s.User,c.Bundled(s.Root));
+                        Check(!File.Exists(Path.Combine(s.User,c.Folder,"LICENSE.txt")),"only pinned files "+c.Version);
+                    }
                     Check(c.Verified(s.User),"pinned import "+c.Version);
                     Reject(()=>c.Import(s.User,Path.Combine(source,c.Folder)),"fgExisting");
                 }

@@ -7,14 +7,14 @@
 <p align="center"><strong>An Xbox Series compatibility layer for Windows x64</strong></p>
 
 <p align="center">
-  <a href="https://github.com/RGB-Outl4w/Chaser/releases/tag/v1.0.2"><img alt="Release v1.0.2" src="docs/badges/release.svg"></a>
+  <a href="https://github.com/RGB-Outl4w/Chaser/releases/tag/v1.0.3"><img alt="Release v1.0.3" src="docs/badges/release.svg"></a>
   <img alt="Windows 10 and 11 x64" src="docs/badges/windows.svg">
   <img alt="Launcher languages English and Russian" src="docs/badges/languages.svg">
   <a href="LICENSE"><img alt="GPL-3.0-or-later" src="docs/badges/license.svg"></a>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/RGB-Outl4w/Chaser/releases/download/v1.0.2/Chaser-1.0.2-win-x64.zip">Download for Windows</a></strong>
+  <strong><a href="https://github.com/RGB-Outl4w/Chaser/releases/download/v1.0.3/Chaser-1.0.3-win-x64.zip">Download for Windows</a></strong>
   &nbsp; · &nbsp; <a href="chaser-launcher/README.en.md">English guide</a>
   &nbsp; · &nbsp; <a href="chaser-launcher/README.ru.md">Руководство на русском</a>
   &nbsp; · &nbsp; <a href="chaser-launcher/BUILD.md">Build from source</a>
@@ -66,8 +66,8 @@ These are the tested conditions and prerequisites. Hardware detection alone cann
 
 The presets target **30 rendered FPS**. Each frame has about 33.3 ms at that rate. Scene complexity, cold caches and driver behavior can push frame times higher. Frame Generation and Frame Warp are disabled in the tested configuration. A generated frame does not advance simulation or input.
 
-- The **1.0.2 download** offers DLSS Frame Generation 2× and full precompilation under **Advanced → Experimental**. Both default to Off.
-- **1.0.3-dev source builds** also offer optional FSR upscaling and experimental AMD FSR, Intel XeSS and OptiScaler + FSR generation. Select one method and use **Check or set up**. See [runtime setup and limitations](chaser-launcher/README.en.md#experimental-frame-generation). These experiments still need testing on more GPUs.
+- **Advanced → Experimental** offers full pipeline precompilation and 2× Frame Generation through NVIDIA DLSS, AMD FSR, Intel XeSS or OptiScaler + FSR. Both features default to Off. The Windows ZIP includes the optional libraries. Select one method and choose **Check or set up** to verify and install its files locally. See [setup and GPU requirements](chaser-launcher/README.en.md#experimental-frame-generation).
+- **Advanced → Upscaler** also offers experimental AMD FSR upscaling. It can run independently of Frame Generation.
 - **Advanced** lets you preview changes, check dependencies, select an adapter and manage profiles. Keep a working profile while experimenting.
 - **Controls** supports keyboard and mouse, controller input, contextual remapping, prompt overrides and conflict warnings. The in-game control scheme must match the selected layout.
 - **Performance** shows local session results, including frame-time tails, startup, memory peaks and pipeline waits. Compare the same route with the same cache state. The first visit and a warm repeat answer different questions.
@@ -110,7 +110,7 @@ cargo fetch --locked --target x86_64-pc-windows-msvc
 .\scripts\build-chaser-launcher.ps1 -BuildEngine -Package -Output 'D:\Builds\Chaser-x64'
 ```
 
-The first two commands obtain dependencies. The packaging script checks the runtime files and uses [external.inventory](chaser-launcher/external.inventory) for shader filenames and hashes. See the [build guide](chaser-launcher/BUILD.md) for offline preparation and verification. The older [upstream launcher](launcher) is retained for compatibility. The Windows player uses the separate WPF launcher.
+These commands build the core player. To include the optional graphics libraries, pass `-ComponentDirectory` as described in the [build guide](chaser-launcher/BUILD.md#optional-graphics-components). The packaging script checks the runtime files and uses [external.inventory](chaser-launcher/external.inventory) for shader filenames and hashes. See the [build guide](chaser-launcher/BUILD.md) for offline preparation and verification. The older [upstream launcher](launcher) is retained for compatibility. The Windows player uses the separate WPF launcher.
 
 For a focused source check, run the following from the same directory.
 
@@ -129,7 +129,7 @@ Two runtime experiments are available for isolated development runs. Leave both 
 
 ## Reporting problems
 
-For 1.0.3-dev, open **Performance → Troubleshoot** on a failed session and choose **Copy diagnostic report**. The report stays local until you share it.
+Open **Performance → Troubleshoot** on a failed session and choose **Copy diagnostic report**. The report stays local until you share it.
 
 Include the Chaser version, Windows version, GPU and driver, preset, output resolution, a short reproduction and whether the cache was cold or warm. For a performance report include observed frame times or the launcher's numeric export. Review diagnostics for personal information. Never attach game files, screenshots, saves, caches, captures, dumps, keys or proprietary shader payloads.
 
@@ -137,7 +137,7 @@ Include the Chaser version, Windows version, GPU and driver, preset, output reso
 
 **[VODKA](https://github.com/skuza-oss/vodka)** is the foundation of Chaser. Thank you to **skuza and the VODKA contributors** for the codebase Chaser was built from, the Windows runtime, rendering work, tooling and the public record of fixes and experiments. Chaser is an independent fork. The [VODKA v0.7.6 README and original credits](https://github.com/skuza-oss/vodka/blob/0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc/README.md#license-and-credits) document the lineage behind this work.
 
-Selected changes from [VODKA v0.7.7 and its contributors](https://github.com/skuza-oss/vodka/releases/tag/v0.7.7) cover frame pacing, resource lifetimes, memory use, audio and shader discovery. Chaser keeps its existing shader cache keys and external shader inventory. Keep your cache folder when testing this branch.
+Selected changes from [VODKA v0.7.7 and its contributors](https://github.com/skuza-oss/vodka/releases/tag/v0.7.7) cover frame pacing, resource lifetimes, memory use, audio and shader discovery. Chaser keeps its existing shader cache keys and external shader inventory. Keep your cache folder when updating Chaser.
 
 ### Foundations and community projects
 

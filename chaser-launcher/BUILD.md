@@ -1,6 +1,6 @@
-# Chaser 1.0.3-dev · Windows x64 build
+# Chaser 1.0.3 · Windows x64 build
 
-These instructions cover the 1.0.3-dev source tree. It includes the modified Rust workspace, native support code, the launcher, artwork, default controls, locked dependencies and build scripts. Keep the player ZIP and source archive available together. Neither needs a game installation to compile.
+These instructions cover the 1.0.3 source tree. It includes the modified Rust workspace, native support code, the launcher, artwork, default controls, locked dependencies and build scripts. Keep the player ZIP and source archive available together. Neither needs a game installation to compile.
 
 ## Build from the source archive
 
@@ -16,6 +16,10 @@ The first two commands obtain dependencies. To build offline use a prepared Carg
 
 The release kit intentionally omits the private development script and uses the equivalent portable Cargo settings in `build-chaser-launcher.ps1`. It includes the four optional binding contracts needed to compile the runtime. These are VODKA v0.7.4 source declarations. They do not enable direct promotion in the launcher.
 
+## Optional graphics components
+
+The command above builds a core player with manual component import. For the full Windows package, add `-ComponentDirectory 'D:\Builds\Components'` to the packaging command and supply the verified `Components` folder from the matching Windows ZIP. Alternatively, prepare a directory outside the checkout with `get-runtimes.ps1 -Destination 'D:\Builds\Components' -Components Streamline,FSR,XeSS`. Add the unmodified `OptiScaler.dll` from [v0.9.5](https://github.com/optiscaler/OptiScaler/releases/tag/v0.9.5), the [GPL license](https://raw.githubusercontent.com/optiscaler/OptiScaler/90d9568d576d93ebb2d6c1c207596d21e9900651/LICENSE) as `LICENSE` and the [FreeType license](https://raw.githubusercontent.com/freetype/freetype/VER-2-13-3/docs/FTL.TXT) as `FTL.TXT` under `Components\OptiScaler`. Keep the original file bytes. The packaging script checks SHA-256 hashes, copies only listed files and adds source directions beside the plugin.
+
 ## Test
 
 ```powershell
@@ -24,7 +28,7 @@ The release kit intentionally omits the private development script and uses the 
 cargo test --locked --lib -p larp-core --features chaser-portable
 ```
 
-The optional command **Checks.exe components** takes an external test directory and an external input directory. Supply the official files described in the launcher guide under separate Streamline, FSR, XeSS and OptiScaler subdirectories of the input directory. It verifies import, hash checks, profile isolation and launch plans without adding binaries to the source or player archive.
+The optional command **Checks.exe components** takes an external test directory and an external input directory. Supply the official files described in the launcher guide under separate Streamline, FSR, XeSS and OptiScaler subdirectories of the input directory. It verifies import, hash checks, profile isolation and launch plans without changing either archive.
 
 The unit harness uses synthetic data. The separate `check`, `ui` and `route` modes need a compatible local development environment. The route harness requires an explicit isolated fixture. Never point it at real saves.
 

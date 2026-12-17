@@ -1,4 +1,4 @@
-CHASER 1.0.3-dev • Windows x64
+CHASER 1.0.3 • Windows x64
 
 Chaser is a modified VODKA compatibility layer and a separate Windows launcher.
 Chaser and VODKA are distributed under GPL-3.0-or-later. See LICENSE.txt.
@@ -28,9 +28,23 @@ Optional setup downloads separate VODKA sources and, when needed, Microsoft Wind
 https://aka.ms/WinSDKLicenseURL
 https://www.nuget.org/packages/Microsoft.Windows.SDK.CPP/10.0.26100.7705
 
-Optional, separately obtained components for experimental rendering
+Optional graphics components in the full Windows package
 NVIDIA Streamline 2.14.16 — https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16
 AMD FidelityFX SDK 2.4.0 — https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK
 Intel XeSS SDK 3.0.2 and XeLL — https://github.com/intel/xess/releases/tag/v3.0.2
 OptiScaler 0.9.5 (GPL-3.0) — https://github.com/optiscaler/OptiScaler/releases/tag/v0.9.5
-Chaser includes its own configuration for OptiScaler. Obtain the optional runtimes and their license terms from their respective projects.
+These independent components retain their own license terms. See the license
+files in Components\Streamline, Components\FSR, Components\XeSS and
+Components\OptiScaler. NVIDIA DLSS and NVIDIA Reflex are for NVIDIA GPUs.
+Chaser includes its own configuration for the unmodified OptiScaler plugin.
+
+OptiScaler 0.9.5 corresponding source and build files
+https://github.com/optiscaler/OptiScaler/tree/90d9568d576d93ebb2d6c1c207596d21e9900651
+To obtain the matching source including the pinned dependencies, run
+git clone https://github.com/optiscaler/OptiScaler.git
+cd OptiScaler
+git checkout 90d9568d576d93ebb2d6c1c207596d21e9900651
+git submodule update --init --recursive
+The GPLv3 license is included beside OptiScaler.dll.
+Portions of this software are copyright © 1996–2026 The FreeType Project
+(www.freetype.org). All rights reserved. See FTL.TXT.

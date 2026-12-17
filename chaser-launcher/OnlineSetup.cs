@@ -38,7 +38,7 @@ namespace Chaser
             // framework defaults can otherwise negotiate only TLS 1.0.
             ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
             var req=(HttpWebRequest)WebRequest.Create(tools?Tools:Sources);
-            req.UserAgent="Chaser-ShaderSetup/1.0.3-dev";
+            req.UserAgent="Chaser-ShaderSetup/1.0.3";
             req.AllowAutoRedirect=false;
             req.Timeout=30000;
             req.ReadWriteTimeout=30000;
