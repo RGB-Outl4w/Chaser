@@ -42,22 +42,22 @@ fn sleep_spin_split(wait: Duration) -> (Duration, Duration) {
     }
 }
 
-/// Hybrid sleep + `SPIN_MARGIN` spin tail wait; returns immediately when
-/// `wait` is zero.
-fn sleep_then_spin(wait: Duration) {
-    if wait.is_zero() {
-        return;
-    }
-    let Some(deadline) = Instant::now().checked_add(wait) else {
-        return;
-    };
-    let (coarse, _) = sleep_spin_split(wait);
+/// Measure actual blocking against the original target, including coarse overshoot.
+fn wait_until(deadline: Instant, mut now: impl FnMut() -> Instant, sleep: impl FnOnce(Duration)) -> (Duration, Duration) {
+    let began = now();
+    let (coarse, _) = sleep_spin_split(deadline.saturating_duration_since(began));
     if !coarse.is_zero() {
-        std::thread::sleep(coarse);
+        sleep(coarse);
     }
-    while Instant::now() < deadline {
-        std::hint::spin_loop();
+    let mut end = began;
+    if end < deadline {
+        end = now();
+        while end < deadline {
+            std::hint::spin_loop();
+            end = now();
+        }
     }
+    (end.saturating_duration_since(began), end.saturating_duration_since(deadline))
 }
 
 struct Clock {
@@ -144,11 +144,6 @@ pub(crate) extern "system" fn set_interval(
     S_OK
 }
 
-/// The clock's interval now (a sixtieth before the title set one).
-fn clock_interval() -> Duration {
-    clock().as_ref().map_or(SIXTIETH, |c| c.interval)
-}
-
 /// Device method: events are scheduled at every tick.
 pub(crate) extern "system" fn schedule(
     _: This,
@@ -181,25 +176,34 @@ fn last(kind: u32) -> &'static AtomicU64 {
     &LAST[(kind as usize).min(LAST.len() - 1)]
 }
 
-/// The next tick after now and after the last one a wait for `kind` ended
-/// on (an event happens once per tick: a wait woken a little early must not
-/// let the next one end on the same tick), and how long until it.
-fn next_tick(kind: u32) -> (u64, Duration) {
-    let mut clock = clock();
-    let c = clock.get_or_insert_with(|| Clock {
-        start: Instant::now(),
-        interval: SIXTIETH,
-        first: 0,
-    });
-    let elapsed = c.start.elapsed().as_nanos();
-    let interval = c.interval.as_nanos().max(1);
-    let tick =
-        (c.first + (elapsed / interval + 1) as u64).max(last(kind).load(Ordering::Relaxed) + 1);
-    let at = u128::from(tick - c.first) * interval;
-    (
-        tick,
-        Duration::from_nanos(at.saturating_sub(elapsed) as u64),
-    )
+#[derive(Debug)]
+struct Plan {
+    tick: u64,
+    poll: bool,
+    hr: HRESULT,
+    target: Duration,
+    planned: Duration,
+}
+
+fn plan(elapsed: Duration, interval: Duration, first: u64, last: u64, limit: Duration) -> Option<Plan> {
+    let period = interval.as_nanos().max(1);
+    let poll = limit < interval;
+    let after = last.checked_add(1)?;
+    let next = first.checked_add(u64::try_from(elapsed.as_nanos() / period).ok()?)?.checked_add(1)?.max(after);
+    let at = u128::from(next - first).checked_mul(period)?;
+    let remaining = at.saturating_sub(elapsed.as_nanos());
+    let (tick, hr, planned) = if limit.as_nanos() >= remaining && next > after {
+        (next - 1, S_OK, Duration::ZERO)
+    } else if remaining > limit.as_nanos() {
+        (next, TIMEOUT, limit)
+    } else {
+        (next, S_OK, Duration::from_nanos(u64::try_from(remaining).ok()?))
+    };
+    Some(Plan { tick, poll, hr, target: elapsed.checked_add(planned)?, planned })
+}
+
+fn issues_token(kind: u32, hr: HRESULT, flags: u32) -> bool {
+    kind == ORIGIN && (hr == S_OK || flags & TOKEN_ON_TIMEOUT != 0)
 }
 
 /// Device method: blocks until the next tick (or the time-out); an origin
@@ -216,52 +220,48 @@ pub(crate) extern "system" fn wait(
 ) -> HRESULT {
     larp_tracy::title_thread_name("title: waits for frame events");
     let _zones = crate::submitzones::enter(crate::submitzones::Place::FrameWait);
-    let origin = kind == ORIGIN;
-    let (mut tick, mut wait) = next_tick(kind);
+    let (start, elapsed, interval, first, previous) = {
+        let mut clock = clock();
+        let now = Instant::now();
+        let c = clock.get_or_insert(Clock { start: now, interval: SIXTIETH, first: 0 });
+        (c.start, now.saturating_duration_since(c.start), c.interval, c.first, last(kind).load(Ordering::Relaxed))
+    };
     let limit = Duration::from_millis(u64::from(timeout_ms));
-    // A poll: its time is up before the clock's next tick can come.
-    let _timed = crate::framewaits::call(if limit < clock_interval() {
+    let Plan { tick, poll, mut hr, target, planned } = plan(elapsed, interval, first, previous, limit)
+        .unwrap_or(Plan { tick: previous, poll: limit < interval, hr: TIMEOUT, target: elapsed, planned: Duration::ZERO });
+    let _timed = crate::framewaits::call(if poll {
         crate::framewaits::Call::EventPoll
     } else {
         crate::framewaits::Call::EventWait
     });
-    // A blocking wait for an event that has happened since the last wait
-    // for it ended (a frame took longer than a tick) ends at once, on the
-    // tick that passed: sleeping on to the next one cost 17 ms of every
-    // 730 ms frame (one run: "2.0 frame waits sleeping 16.8 ms"). Polls (a
-    // time-out shorter than a tick) answer as before.
-    if limit >= wait
-        && tick > last(kind).load(Ordering::Relaxed) + 1
-    {
-        tick -= 1;
-        wait = Duration::ZERO;
-        #[cfg(feature = "chaser")]
+    #[cfg(feature = "chaser")]
+    if hr == S_OK && planned.is_zero() {
         crate::stages::transition::Work::CatchUp.add(1);
     }
-    let wait_us = wait.min(limit).as_micros() as u64;
+    let (blocked, _late) = if planned.is_zero() {
+        (Duration::ZERO, Duration::ZERO)
+    } else if let Some(deadline) = start.checked_add(target) {
+        wait_until(deadline, Instant::now, std::thread::sleep)
+    } else {
+        hr = TIMEOUT;
+        (Duration::ZERO, Duration::ZERO)
+    };
+    if hr == S_OK {
+        last(kind).fetch_max(tick, Ordering::Relaxed);
+    }
+    let wait_us = blocked.as_micros() as u64;
     crate::framewaits::slept(wait_us);
     crate::host::note_hitch_us(crate::host::HITCH_FRAME_WAIT, wait_us);
     #[cfg(feature = "chaser")]
-    let pace_start = crate::stages::now();
-    let hr = if wait > limit {
-        sleep_then_spin(limit);
-        TIMEOUT
-    } else {
-        sleep_then_spin(wait);
-        last(kind).fetch_max(tick, Ordering::Relaxed);
-        S_OK
-    };
-    #[cfg(feature = "chaser")]
-    if pace_start != 0 {
-        let elapsed = crate::stages::now().saturating_sub(pace_start);
-        crate::stages::transition::Work::Pacing.add(elapsed);
-        crate::stages::transition::Work::Oversleep.add(elapsed.saturating_sub(wait_us));
+    if crate::stages::now() != 0 {
+        crate::stages::transition::Work::Pacing.add(wait_us);
+        crate::stages::transition::Work::Oversleep.add(_late.as_micros() as u64);
     }
     #[cfg(feature = "diagnostics")]
     {
         use crate::copystat::{C, add};
         add(C::PaceWaits, 1);
-        add(C::PaceUs, wait.min(limit).as_micros() as u64);
+        add(C::PaceUs, wait_us);
     }
     // A frame begun on a time-out takes no tick: its flip still does.
     #[cfg(feature = "chaser")]
@@ -269,7 +269,7 @@ pub(crate) extern "system" fn wait(
         let index = 2 * (kind as usize).min(2) + usize::from(hr == TIMEOUT);
         WAIT_COUNTS[index].fetch_add(1, Ordering::Relaxed);
     }
-    if origin && (hr == S_OK || flags & TOKEN_ON_TIMEOUT != 0) {
+    if issues_token(kind, hr, flags) {
         // Tokens count frames (consecutive), not ticks.
         let frame = FRAME.fetch_add(1, Ordering::Relaxed) + 1;
         #[cfg(feature = "chaser")]
@@ -294,7 +294,9 @@ pub(crate) extern "system" fn wait(
         flags,
         hr,
         tick,
-        wait_us = wait.as_micros() as u64,
+        wait_us,
+        planned_us = planned.as_micros() as u64,
+        late_us = _late.as_micros() as u64,
         frame = current(),
         "frame wait: returned"
     );
@@ -321,6 +323,62 @@ mod tests {
     use super::*;
 
     #[test]
+    fn deadlines_survive_preemption_and_coarse_overshoot() {
+        let epoch = Instant::now();
+        let us = Duration::from_micros;
+        for (limit, delay, blocked, hr) in [
+            (16000, 0, 8000, S_OK), (16000, 2000, 6000, S_OK), (16000, 6900, 1100, S_OK),
+            (16000, 10000, 0, S_OK), (3000, 1000, 2000, TIMEOUT), (3000, 9000, 0, TIMEOUT),
+            (8000, 0, 8000, S_OK),
+        ] {
+            let p = plan(us(8000), us(16000), 0, 0, us(limit)).unwrap();
+            assert_eq!(p.hr, hr);
+            let now = std::cell::Cell::new(epoch + us(8000 + delay));
+            let (actual, late) = wait_until(epoch + p.target, || {
+                let t = now.get();
+                now.set(t + us(1));
+                t
+            }, |d| now.set(now.get() + d));
+            assert_eq!(actual, us(blocked));
+            assert_eq!(late, us(delay).saturating_sub(p.planned));
+        }
+        let time = std::cell::Cell::new(epoch);
+        assert_eq!(wait_until(epoch + us(8000), || time.get(), |d| time.set(epoch + d + us(2000))),
+            (us(8500), us(500)));
+    }
+
+    #[test]
+    fn polls_catch_up_and_tokens() {
+        let ms = Duration::from_millis;
+        let check = |t, last, limit| {
+            let p = plan(ms(t), ms(10), 0, last, ms(limit)).unwrap();
+            (p.tick, p.hr, p.poll, p.planned)
+        };
+        assert_eq!(check(19, 0, 0), (2, TIMEOUT, true, ms(0)));
+        assert_eq!(check(19, 0, 1), (1, S_OK, true, ms(0)));
+        assert_eq!(check(97, 0, 10), (9, S_OK, false, ms(0)));
+        assert_eq!(check(1, 2, 10), (3, TIMEOUT, false, ms(10)));
+        assert_eq!(check(1, 2, 29), (3, S_OK, false, ms(29)));
+        assert!(issues_token(ORIGIN, S_OK, 0));
+        assert!(!issues_token(ORIGIN, TIMEOUT, 0));
+        assert!(issues_token(ORIGIN, TIMEOUT, TOKEN_ON_TIMEOUT));
+        assert!(!issues_token(1, S_OK, TOKEN_ON_TIMEOUT));
+        assert!(plan(ms(1), ms(1), u64::MAX, 0, ms(1)).is_none());
+        assert!(plan(ms(1), ms(1), 0, u64::MAX, ms(1)).is_none());
+    }
+
+    #[test]
+    fn caps_stay_on_the_original_phase() {
+        for hz in [30, 40, 60, 120, 240] {
+            let interval = Duration::from_micros((1_000_000 + hz / 2) / hz);
+            for i in 0..500 {
+                let p = plan(interval * i + Duration::from_micros(300), interval, 12, 12 + u64::from(i), interval).unwrap();
+                assert_eq!((p.hr, p.target, p.tick), (S_OK, interval * (i + 1), 13 + u64::from(i)));
+            }
+        }
+    }
+
+    #[test]
     fn sleep_spin_split_keeps_zero_overhead_and_caps_spin_tail_at_1500us() {
         assert_eq!(sleep_spin_split(Duration::ZERO), (Duration::ZERO, Duration::ZERO));
         assert_eq!(
@@ -339,12 +397,6 @@ mod tests {
             sleep_spin_split(SIXTIETH),
             (Duration::from_micros(16_667 - 1500), Duration::from_micros(1500))
         );
-
-        let t0 = Instant::now();
-        sleep_then_spin(Duration::ZERO);
-        assert!(t0.elapsed() < Duration::from_millis(5));
-
-        sleep_then_spin(Duration::MAX);
     }
 
     #[test]
