@@ -121,6 +121,11 @@ cargo test --locked -p larp-shader --test shadow_atlas
 
 For local development with external fixtures, set `CHASER_SHADER_ROOT` to an absolute directory outside the checkout containing `replace\` and, for the optional hardware tests, `chaser-bindings\`. The external atlas test is opt-in. Set `CHASER_TITLE` or pass `-Title` to the development script. Use an isolated test profile for gameplay tests. Keep these paths out of commits.
 
+Two runtime experiments are available for isolated development runs. Leave both variables unset for the standard configuration.
+
+- `CHASER_COMPACT_HEAPS=1` uses smaller card heaps and separate geometry heaps on cards with less than 10 GiB of dedicated memory. It also limits idle scratch memory per size and separates fixed prebuilt ray tracing slabs on tight budgets. Compare memory pressure and allocation stalls on the same route.
+- `LARP_DSP_SIMD=1` enables the AVX2 and FMA audio convolution path on supported x64 processors. Fused operations can change rounding.
+
 ## Reporting problems
 
 Include the Chaser version, Windows version, GPU and driver, preset, output resolution, a short reproduction and whether the cache was cold or warm. For a performance report include observed frame times or the launcher's numeric export. Review diagnostics for personal information. Never attach game files, screenshots, saves, caches, captures, dumps, keys or proprietary shader payloads.
@@ -128,6 +133,8 @@ Include the Chaser version, Windows version, GPU and driver, preset, output reso
 ## License and credits
 
 **[VODKA](https://github.com/skuza-oss/vodka)** is the foundation of Chaser. Thank you to **skuza and the VODKA contributors** for the codebase Chaser was built from, the Windows runtime, rendering work, tooling and the public record of fixes and experiments. Chaser is an independent fork. The [VODKA v0.7.6 README and original credits](https://github.com/skuza-oss/vodka/blob/0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc/README.md#license-and-credits) document the lineage behind this work.
+
+Selected changes from [VODKA v0.7.7 and its contributors](https://github.com/skuza-oss/vodka/releases/tag/v0.7.7) cover frame pacing, resource lifetimes, memory use, audio and shader discovery. Chaser keeps its existing shader cache keys and external shader inventory. Keep your cache folder when testing this branch.
 
 ### Foundations and community projects
 

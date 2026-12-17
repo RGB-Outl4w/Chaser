@@ -892,10 +892,52 @@ impl Batcher {
 /// The bytes of shader containers [`prepare_shaders`] holds at once, about.
 const PREPARE_BATCH: usize = 256 << 20;
 
-fn input_files(paths: &[PathBuf]) -> impl Iterator<Item = walkdir::DirEntry> {
-    paths.iter().flat_map(walkdir::WalkDir::new).filter_map(Result::ok).filter(|entry| {
+fn input_files<'a>(paths: &'a [PathBuf], cache: Option<&Path>) -> impl Iterator<Item = walkdir::DirEntry> + 'a {
+    let cache = cache.and_then(|dir| dir.canonicalize().ok());
+    paths.iter().flat_map(move |root| {
+        let skip = cache.as_ref().and_then(|cache| nested_output(root, cache));
+        walkdir::WalkDir::new(root).into_iter().filter_entry(move |entry| {
+            entry.depth() == 0 || !entry.file_type().is_dir() || skip.as_ref().is_none_or(|skip| {
+                let mut parts = skip.components();
+                !entry.path().components().all(|part| parts.next().is_some_and(|p| same_component(part, p)))
+                    || parts.next().is_some()
+            })
+        })
+    }).filter_map(Result::ok).filter(|entry| {
         entry.file_type().is_file() && entry.metadata().is_ok_and(|m| m.len() <= MAX_FILE)
     })
+}
+
+fn nested_output(root: &Path, resolved_cache: &Path) -> Option<PathBuf> {
+    let canonical = root.canonicalize().ok()?;
+    let mut tail = resolved_cache.components();
+    for part in canonical.components() {
+        if !same_component(part, tail.next()?) {
+            return None;
+        }
+    }
+    let tail = tail.as_path();
+    (!tail.as_os_str().is_empty()).then(|| root.join(tail))
+}
+
+fn same_component(a: std::path::Component<'_>, b: std::path::Component<'_>) -> bool {
+    #[cfg(not(windows))]
+    { a == b }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let (a, b) = (a.as_os_str(), b.as_os_str());
+        if a == b || (a.is_ascii() && b.is_ascii()) {
+            return a.eq_ignore_ascii_case(b);
+        }
+        unsafe extern "system" {
+            fn CompareStringOrdinal(a: *const u16, na: i32, b: *const u16, nb: i32, ignore_case: i32) -> i32;
+        }
+        let a: Vec<_> = a.encode_wide().collect();
+        let b: Vec<_> = b.encode_wide().collect();
+        // SAFETY: both buffers cover the indicated counts of UTF-16 units.
+        unsafe { CompareStringOrdinal(a.as_ptr(), a.len() as i32, b.as_ptr(), b.len() as i32, 1) == 2 }
+    }
 }
 
 /// Visit a file's readable containers, including duplicates that can still
@@ -914,7 +956,7 @@ fn visit_containers(path: &Path, mut visit: impl FnMut(std::borrow::Cow<'_, [u8]
 
 /// Count the unique shaders for progress and remember which files to revisit.
 /// The launcher displays "containers" lines before the total is known.
-fn scan_containers(paths: &[PathBuf]) -> (HashSet<blake3::Hash>, HashSet<PathBuf>) {
+fn scan_containers(paths: &[PathBuf], cache: Option<&Path>) -> (HashSet<blake3::Hash>, HashSet<PathBuf>) {
     use std::io::Write as _;
     let mut seen = HashSet::new();
     let mut files = HashSet::new();
@@ -928,7 +970,7 @@ fn scan_containers(paths: &[PathBuf]) -> (HashSet<blake3::Hash>, HashSet<PathBuf
     };
     println!("containers   scanning for shaders");
     let _ = std::io::stdout().flush();
-    for (scanned, entry) in input_files(paths).enumerate() {
+    for (scanned, entry) in input_files(paths, cache).enumerate() {
         if visit_containers(entry.path(), |bytes| {
             seen.insert(blake3::hash(&bytes));
             report(scanned, seen.len());
@@ -944,11 +986,12 @@ fn scan_containers(paths: &[PathBuf]) -> (HashSet<blake3::Hash>, HashSet<PathBuf
 /// but only reopen the files where the first pass found containers.
 fn remaining_containers(
     paths: &[PathBuf],
+    cache: Option<&Path>,
     mut files: HashSet<PathBuf>,
     seen: &mut HashSet<blake3::Hash>,
     mut visit: impl FnMut(Vec<u8>),
 ) {
-    for entry in input_files(paths) {
+    for entry in input_files(paths, cache) {
         if seen.is_empty() || files.is_empty() {
             break;
         }
@@ -991,7 +1034,7 @@ pub fn prepare_shaders(
     );
     let _ = std::io::stdout().flush();
 
-    let (mut seen, files) = scan_containers(&paths);
+    let (mut seen, files) = scan_containers(&paths, Some(&cfg.cache_dir));
     let total = seen.len();
     println!("PROGRESS 0/{total}");
     let _ = std::io::stdout().flush();
@@ -1044,7 +1087,7 @@ pub fn prepare_shaders(
 
     // Second pass: the containers counted, each once, a batch at a time.
     let mut batcher = Batcher::new(PREPARE_BATCH);
-    remaining_containers(&paths, files, &mut seen, |bytes| {
+    remaining_containers(&paths, Some(&cfg.cache_dir), files, &mut seen, |bytes| {
         if let Some(batch) = batcher.push(bytes) {
             prepare(&batch);
         }
@@ -1126,6 +1169,25 @@ mod tests {
     }
 
     #[test]
+    fn nested_output_is_skipped_only_below_the_input_root() -> std::io::Result<()> {
+        let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("prep-{}-{nonce}", std::process::id()));
+        let cache = root.join("portable/CachE");
+        for dir in [cache.join("shaders"), cache.join("pipelines"), root.join("elsewhere/CachE"), root.join("portable/cache-old")] {
+            std::fs::create_dir_all(&dir)?;
+            std::fs::write(dir.join("data"), b"fixture")?;
+        }
+        let count = |roots: &[PathBuf], output: &Path| input_files(roots, Some(output)).count();
+        assert_eq!(count(std::slice::from_ref(&root), &cache), 2);
+        assert_eq!(count(std::slice::from_ref(&cache), &cache), 2);
+        assert_eq!(count(&[root.clone(), cache.join("shaders")], &cache), 3);
+        assert_eq!(count(std::slice::from_ref(&root), &root.join("missing")), 4);
+        #[cfg(windows)]
+        assert_eq!(count(std::slice::from_ref(&root), &root.join("PORTABLE/cache")), 2);
+        std::fs::remove_dir_all(root)
+    }
+
+    #[test]
     fn scan_revisits_only_shader_files_and_keeps_duplicate_sources_as_fallbacks() -> std::io::Result<()> {
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
         let root = std::env::temp_dir().join(format!("vodka-scan-{}-{nonce}", std::process::id()));
@@ -1141,7 +1203,7 @@ mod tests {
         std::fs::write(&copy, [shader, shader].concat())?;
 
         let paths = [first.clone(), other.clone(), copy.clone()];
-        let (mut seen, files) = scan_containers(&paths);
+        let (mut seen, files) = scan_containers(&paths, None);
         assert_eq!(seen.len(), 1);
         assert_eq!(files.len(), 2);
         assert!(files.contains(&first) && files.contains(&copy));
@@ -1150,7 +1212,7 @@ mod tests {
         changed[4] = 1;
         std::fs::write(&copy, [changed, shader, shader].concat())?;
         let mut prepared = Vec::new();
-        remaining_containers(&paths, files, &mut seen, |bytes| prepared.push(bytes));
+        remaining_containers(&paths, None, files, &mut seen, |bytes| prepared.push(bytes));
         assert_eq!(prepared, [shader]);
         assert!(seen.is_empty());
         std::fs::remove_file(other)?;
@@ -1169,10 +1231,10 @@ mod tests {
         let archive = b"SGD5\x00\x32\x17\0\0\0\xe7\xdc\x0d\0\x17\0\0\0\x20\0\0\0\x73\x89\x70\x72\x66\xc0\x02\x14\xa0\x34\x00";
         std::fs::write(&path, archive)?;
         let paths = [root.clone()];
-        let (mut seen, files) = scan_containers(&paths);
+        let (mut seen, files) = scan_containers(&paths, None);
         assert_eq!(seen.len(), 1);
         let mut prepared = Vec::new();
-        remaining_containers(&paths, files, &mut seen, |bytes| prepared.push(bytes));
+        remaining_containers(&paths, None, files, &mut seen, |bytes| prepared.push(bytes));
         assert_eq!(prepared.len(), 1);
         assert_eq!(Container::parse(&prepared[0]).unwrap().size, 32);
         std::fs::remove_file(path)?;
