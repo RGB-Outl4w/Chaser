@@ -598,13 +598,18 @@ fn make_empty(host: &'static crate::host::Host, device: &ID3D12Device5) -> Optio
 /// caller is.
 #[track_caller]
 fn buffer(size: u64, state: D3D12_RESOURCE_STATES, what: &'static str) -> Option<ID3D12Resource> {
+    buffer_in(size, state, what, crate::heaps::Kind::Card)
+}
+
+#[track_caller]
+fn buffer_in(size: u64, state: D3D12_RESOURCE_STATES, what: &'static str, kind: crate::heaps::Kind) -> Option<ID3D12Resource> {
     let host = host()?;
     // A piece of a heap of ours (`crate::heaps`): a build writes its
     // structure and uses its scratch as it likes, and the decoded inputs and
     // instance arrays are written before the build reads them.
     if let Some(made) = crate::heaps::buffer(
         &host.device,
-        crate::heaps::Kind::Card,
+        kind,
         crate::hostmem::Pool::RayTracing,
         size.max(256).next_multiple_of(256),
         state,
@@ -1665,7 +1670,16 @@ fn structure_buffer(size: u64, what: &'static str, reserved: bool) -> Option<(ID
                 if reserved {
                     crate::sparse::whole(Class::Structures);
                 }
-                (buffer(size, STATE, what)?, None)
+                // Keep fixed prebuilt slabs apart from transient scratch. The
+                // reservation path and oversized committed fallback stay intact.
+                let kind = if !reserved && size == SLAB && crate::heaps::compact_heaps()
+                    && crate::cardmem::tight_budget()
+                {
+                    crate::heaps::Kind::CardTilesFixed
+                } else {
+                    crate::heaps::Kind::Card
+                };
+                (buffer_in(size, STATE, what, kind)?, None)
             }
         };
         // SAFETY: a live buffer.

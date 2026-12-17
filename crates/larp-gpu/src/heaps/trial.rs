@@ -7,7 +7,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering::Relaxed},
 };
 
-const CARD: [Kind; 2] = [Kind::Card, Kind::CardTilesFixed];
+const CARD: [Kind; 3] = [Kind::Card, Kind::CardTilesFixed, Kind::CardGeometryTiles];
 static PROBE: LazyLock<bool> =
     LazyLock::new(|| std::env::var("CHASER_HEAP_PROBE").as_deref() == Ok("1"));
 static TRIM: LazyLock<bool> =

@@ -3003,32 +3003,52 @@ fn scratch_buffer(host: &Host, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
 /// Things of some sizes that nothing holds now, kept for whoever next asks
 /// for one of the same size.
 struct Spare<T> {
-    kept: Vec<(T, u64)>,
+    bins: [Vec<T>; 4],
     bytes: u64,
+}
+
+fn scratch_bin(size: u64) -> Option<usize> {
+    [64 << 10, SCRATCH_FIRST, 1 << 20, SCRATCH_CHUNK].iter().position(|&n| n == size)
 }
 
 impl<T> Spare<T> {
     const fn new() -> Self {
-        Spare { kept: Vec::new(), bytes: 0 }
+        Spare { bins: [const { Vec::new() }; 4], bytes: 0 }
     }
 
-    /// A kept thing of `size` bytes, the one given last.
     fn take(&mut self, size: u64) -> Option<T> {
-        let at = self.kept.iter().rposition(|(_, s)| *s == size)?;
+        let thing = self.bins[scratch_bin(size)?].pop()?;
         self.bytes -= size;
-        Some(self.kept.remove(at).0)
+        Some(thing)
     }
 
-    /// Keeps `thing` (`size` bytes) unless that takes the kept bytes past
-    /// `most`: then it comes back.
-    fn give(&mut self, thing: T, size: u64, most: u64) -> Option<T> {
-        if self.bytes + size > most {
+    fn give(&mut self, thing: T, size: u64, cap: u64) -> Option<T> {
+        let Some(index) = scratch_bin(size) else { return Some(thing) };
+        let bin = &mut self.bins[index];
+        if self.bytes + size > SPARE_MOST || (bin.len() as u64 + 1) * size > cap {
             return Some(thing);
         }
         self.bytes += size;
-        self.kept.push((thing, size));
+        bin.push(thing);
         None
     }
+}
+
+#[test]
+fn scratch_bins_preserve_sizes_lifo_and_both_limits() {
+    let mut spare = Spare::new();
+    for (i, n) in [64 << 10, SCRATCH_FIRST, 1 << 20, SCRATCH_CHUNK].into_iter().enumerate() {
+        for j in 0..(32 << 20) / n {
+            assert_eq!(spare.give((i, j), n, 32 << 20), None);
+        }
+        assert_eq!(spare.give((i, 0), n, 32 << 20), Some((i, 0)));
+    }
+    assert_eq!(spare.bytes, SPARE_MOST);
+    assert!(spare.give((0, 0), SCRATCH_FIRST, SPARE_MOST).is_some());
+    assert_eq!(spare.take(SCRATCH_CHUNK), Some((3, 7)));
+    assert_eq!(spare.take(SCRATCH_FIRST), Some((1, 127)));
+    assert!(spare.give((0, 0), 17, SPARE_MOST).is_some());
+    assert_eq!(spare.bytes, SPARE_MOST - SCRATCH_CHUNK - SCRATCH_FIRST);
 }
 
 /// Scratch chunks no list holds.
@@ -3038,8 +3058,10 @@ static SPARE: Mutex<Spare<Chunk>> = Mutex::new(Spare::new());
 pub(crate) fn idle_scratch() -> Option<[u64; 2]> {
     let spare = SPARE.try_lock().ok()?;
     let mut bytes = [0; 2];
-    for (chunk, size) in &spare.kept {
-        bytes[usize::from(!chunk.card)] += *size;
+    for (bin, size) in spare.bins.iter().zip([64 << 10, SCRATCH_FIRST, 1 << 20, SCRATCH_CHUNK]) {
+        for chunk in bin {
+            bytes[usize::from(!chunk.card)] += size;
+        }
     }
     Some(bytes)
 }
@@ -3121,11 +3143,16 @@ fn give_chunks(chunks: Vec<(Chunk, u64)>) {
     if chunks.is_empty() {
         return;
     }
+    let cap = if crate::heaps::compact_heaps() && crate::cardmem::tight_budget() {
+        32 << 20
+    } else {
+        SPARE_MOST
+    };
     let mut freed = Vec::new();
     {
         let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
         for (chunk, size) in chunks {
-            match spare.give(chunk, size, SPARE_MOST) {
+            match spare.give(chunk, size, cap) {
                 None => {
                     ALIVE[3].fetch_add(1, Ordering::Relaxed);
                     ALIVE[4].fetch_add(size, Ordering::Relaxed);
@@ -4317,6 +4344,19 @@ fn inflight_tickets_landed(plans: &[&CardPlan]) {
 /// bottom-of-pipe writes, signals) never before the flight.
 fn landable(line: &[Option<(usize, u64)>], completed: [u64; 2]) -> usize {
     line.iter().position(|f| f.is_some_and(|(q, f)| f > completed[q])).unwrap_or(line.len())
+}
+
+// GetCompletedValue returns this sentinel on device removal. Neither
+// the ordinary scan nor Chaser's scratch reuse may retire any flight.
+fn valid_completions(completed: [u64; 2]) -> bool {
+    !completed.contains(&u64::MAX)
+}
+
+#[test]
+fn removed_fences_cannot_land_flights() {
+    assert!(valid_completions([0, u64::MAX - 1]));
+    assert!(!valid_completions([0, u64::MAX]));
+    assert!(!valid_completions([u64::MAX, 1]));
 }
 
 /// For one plan of copies in the card's memory, with [`late`]: `flags`
@@ -6334,6 +6374,10 @@ fn relay_worker() {
                     if reuse {
                         // SAFETY: same two queue queries as the ordinary scan.
                         let completed = host.fences.each_ref().map(|f| unsafe { f.GetCompletedValue() });
+                        if !valid_completions(completed) {
+                            drop(line);
+                            fail(format_args!("device removed during flight retirement: {completed:?}"));
+                        }
                         break line.take_ready(completed, &mut scratch).map(|()| std::mem::take(&mut scratch));
                     }
                 }
@@ -6347,6 +6391,10 @@ fn relay_worker() {
                     .collect();
                 // SAFETY: plain queries.
                 let completed = host.fences.each_ref().map(|f| unsafe { f.GetCompletedValue() });
+                if !valid_completions(completed) {
+                    drop(line);
+                    fail(format_args!("device removed during flight retirement: {completed:?}"));
+                }
                 let n = landable(&fences, completed);
                 #[cfg(feature = "chaser")]
                 if retirement::active() {
