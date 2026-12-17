@@ -66,7 +66,8 @@ These are the tested conditions and prerequisites. Hardware detection alone cann
 
 The presets target **30 rendered FPS**. Each frame has about 33.3 ms at that rate. Scene complexity, cold caches and driver behavior can push frame times higher. Frame Generation and Frame Warp are disabled in the tested configuration. A generated frame does not advance simulation or input.
 
-- **Advanced → Experimental** offers full pipeline precompilation and optional DLSS Frame Generation 2×. Both default to Off. [Runtime requirements and setup](chaser-launcher/README.en.md#nvidia-stability-and-optional-experiments) explain how to supply the optional NVIDIA libraries.
+- The **1.0.2 download** offers DLSS Frame Generation 2× and full precompilation under **Advanced → Experimental**. Both default to Off.
+- **1.0.3-dev source builds** also offer optional FSR upscaling and experimental AMD FSR, Intel XeSS and OptiScaler + FSR generation. Select one method and use **Check or set up**. See [runtime setup and limitations](chaser-launcher/README.en.md#experimental-frame-generation). These experiments still need testing on more GPUs.
 - **Advanced** lets you preview changes, check dependencies, select an adapter and manage profiles. Keep a working profile while experimenting.
 - **Controls** supports keyboard and mouse, controller input, contextual remapping, prompt overrides and conflict warnings. The in-game control scheme must match the selected layout.
 - **Performance** shows local session results, including frame-time tails, startup, memory peaks and pipeline waits. Compare the same route with the same cache state. The first visit and a warm repeat answer different questions.
@@ -127,6 +128,8 @@ Two runtime experiments are available for isolated development runs. Leave both 
 - `LARP_DSP_SIMD=1` enables the AVX2 and FMA audio convolution path on supported x64 processors. Fused operations can change rounding.
 
 ## Reporting problems
+
+For 1.0.3-dev, open **Performance → Troubleshoot** on a failed session and choose **Copy diagnostic report**. The report stays local until you share it.
 
 Include the Chaser version, Windows version, GPU and driver, preset, output resolution, a short reproduction and whether the cache was cold or warm. For a performance report include observed frame times or the launcher's numeric export. Review diagnostics for personal information. Never attach game files, screenshots, saves, caches, captures, dumps, keys or proprietary shader payloads.
 

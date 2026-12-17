@@ -42,6 +42,7 @@ namespace Chaser
                 if(Files.InCheckout(Output))throw new Exception("Checks require an external QA directory");
                 Directory.CreateDirectory(Output);
                 if(args[0]=="unit"){Unit();return Summary();}
+                if(args[0]=="components" && args.Length==3){CheckComponents(args[2]);return Summary();}
                 if(args[0]=="online")
                 {
                     bool installed=args.Length>2 && args[2]=="installed";
@@ -273,10 +274,10 @@ namespace Chaser
             var removed=new Session();
             removed.Observe(" ERROR host GPU device removed "+new string('x',17000)+"; device removed: test (0x887A0006); debug layer: private");
             var gpuRow=Session.Numeric(removed.Finish(unchecked((int)0x887A0005),p,"17"));
-            Check(Session.DeviceCodes(gpuRow)=="\nDXGI · Exit 0x887A0005 · GetDeviceRemovedReason 0x887A0006","numeric GPU reason from long removal message");
+            Check(Session.DeviceCodes(gpuRow)=="\nDXGI · Exit 0x887A0005 · GetDeviceRemovedReason 0x887A0006\nDXGI_ERROR_DEVICE_HUNG","numeric GPU reason from long removal message");
             var noReason=new Session();
             noReason.Observe(" ERROR device removed; device removed: unknown; debug layer: 0x887A0007");
-            Check(Session.DeviceCodes(noReason.Finish(unchecked((int)0x887A0005),p,"17"))=="\nDXGI · Exit 0x887A0005","do not guess a reason from debug text");
+            Check(Session.DeviceCodes(noReason.Finish(unchecked((int)0x887A0005),p,"17"))=="\nDXGI · Exit 0x887A0005\nDXGI_ERROR_DEVICE_REMOVED","do not guess a reason from debug text");
             Check(Session.DeviceCodes(new Bag())=="","legacy session without GPU codes");
             var failed=new Session();failed.Fail("gpuLost");failed.Fail("outOfMemory");
             Check(!failed.Finish(1,p,"17").On("Clean") && failed.FirstFailure=="gpuLost","first fault retained");
@@ -313,7 +314,8 @@ namespace Chaser
             Check(Generation.Eligible(g,s.Saved) && !Generation.Eligible(igpu,s.Saved),"2x NVIDIA eligibility");
             var native=Runtime.Plan(s,g,new Session(),true).EnvironmentVariables;
             Check(native["LARP_FRAME_GENERATION"]=="0" && native["LARP_STREAMLINE_DIR"]==null,"missing Streamline stays native");
-            var sample=new Session();
+            VerifyGeneration(s,g,igpu);
+            var sample=new Session{FgAttempt=true};
             sample.Observe("DLSS frame generation: running status=0x0 presented_each=2 most_generated=1");
             Check(sample.Finish(0,s.Saved,g.Id).On("FgReported"),"Streamline telemetry");
             foreach (var t in Profiles.Presets)

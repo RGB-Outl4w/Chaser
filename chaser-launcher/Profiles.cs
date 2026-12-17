@@ -17,7 +17,8 @@ namespace Chaser
         }
         public string Reason(Bag b)
         {
-            if ((Key == "Model" || Key == "Scale" || Key == "Sharpen" || Key == "Filter") && b.Get("Upscaler") != "dlss") return "requiresDlss";
+            if (Key=="Scale" && b.Get("Upscaler")=="off")return "requiresUpscaler";
+            if ((Key=="Model" || Key=="Sharpen" || Key=="Filter") && b.Get("Upscaler")!="dlss")return "requiresDlss";
             if ((Key == "White" || Key == "Nits") && !b.On("Hdr")) return "requiresHdr";
             return "";
         }
@@ -35,7 +36,7 @@ namespace Chaser
             new Option("screen","Hdr","0|1","LARP_HDR"),
             new Option("screen","White","150|80|100|120|200|250|300|400|500","LARP_HDR_PAPER_WHITE"),
             new Option("screen","Nits","auto|400|600|800|1000|1200|1500|2000|4000","LARP_HDR_MAX_NITS"),
-            new Option("image","Upscaler","dlss|off","LARP_UPSCALER"),
+            new Option("image","Upscaler","dlss|off|fsr","LARP_UPSCALER"),
             new Option("image","Scale","quality|balanced|ultra|native|performance"),
             new Option("image","Model","M|K","LARP_DLSS_PRESET"),
             new Option("image","Ray","hardware|off","LARP_RT"),
@@ -54,7 +55,7 @@ namespace Chaser
             new Option("tuning","Skip","1|0"),
             new Option("lab","Adaptive","off|observe","CHASER_ADAPTIVE"),
             new Option("lab","Panel","0|1"),
-            new Option("lab","Generation","off|2x"),
+            new Option("lab","Generation","off|2x|fsr|xess|opti"),
             new Option("lab","FullPrecompile","0|1"),
             new Option("lab","Queries","0|1","CHASER_QUERY_POOL"),
             new Option("input","Layout","Hybrid|Standard|Rdr2|Stock"),
@@ -162,6 +163,7 @@ namespace Chaser
                 if (!o.Values.Contains(b.Get(o.Key))) throw new InvalidDataException("invalidProfile");
             foreach (var pair in b.Where(x => x.Key.StartsWith("bind.",StringComparison.Ordinal) && PortableKey(x.Key)))
                 if (!ValidBinding(pair.Key.Split('.')[2],pair.Value)) throw new InvalidDataException("invalidBinding");
+            if (b.Get("Upscaler")=="fsr" && b.Get("Scale")=="native")throw new InvalidDataException("invalidProfile");
             if (b.On("Hdr") && b.Number("Nits") > 0 && b.Number("White") > b.Number("Nits"))
                 throw new InvalidDataException("hdrRange");
         }

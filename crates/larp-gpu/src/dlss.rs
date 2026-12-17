@@ -1782,6 +1782,8 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             }
             return;
         };
+        #[cfg(feature = "chaser")]
+        let vectors = crate::dlssfg::opti_vectors(list, title_vectors).unwrap_or(vectors);
         let exposure = input(list, exposure);
         let reactive = input(list, reactive);
         if exposure.is_none() {

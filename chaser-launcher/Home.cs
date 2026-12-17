@@ -14,7 +14,7 @@ namespace Chaser
         string Label(string key) => T("option."+key);
         string Metric(string key,string value)
         {
-            if (key=="Generation" && value=="2x")return "2×";
+            if (key=="Generation" && value!="off")return T("fg."+value);
             if (key=="Scale")return T("scale."+value);
             if (key=="Texture")return T("texture."+value);
             if (key=="Layout")return T("layout."+value);
@@ -45,7 +45,8 @@ namespace Chaser
             var headline=Text(T("tier."+tier),lang.Code=="ru"?39:47,Ink,true);headline.FontWeight=FontWeights.Bold;
             var summary=T("nativeTarget",draft["Cap"]);
             string size=draft["Output"].Split('x')[1]+"p";
-            string up=draft["Upscaler"]=="off"?"TAAU":draft["Scale"]=="native"?"DLAA":"DLSS "+T("scale."+draft["Scale"]);
+            string up=draft["Upscaler"]=="off"?"TAAU":draft["Scale"]=="native"?"DLAA":
+                (draft["Upscaler"]=="fsr"?"FSR ":"DLSS ")+T("scale."+draft["Scale"]);
             string ray=T(draft["Ray"]=="hardware"?"rtOn":"rtOff");
             var details=Text(size+"   •   "+up+"   •   "+ray,16,Ink,false,true);
             details.MaxWidth=590;details.HorizontalAlignment=HorizontalAlignment.Left;
@@ -118,6 +119,20 @@ namespace Chaser
         }
         void Change(string key,string value)
         {
+            if(key=="Upscaler" && value=="fsr")
+            {
+                var proposal=draft.Copy();proposal[key]=value;
+                if(proposal["Scale"]=="native")proposal["Scale"]="quality";
+                if(Gpu!=null && !Gpu.Rtx)proposal["Reflex"]="off";
+                if(proposal["Scale"]!=draft["Scale"] || proposal["Reflex"]!=draft["Reflex"])
+                {
+                    Preview(proposal,T("value.fsr"),T("fsrHelp"));
+                    // The picker already committed its visual selection before
+                    // opening the preview. Restore it if the player cancelled.
+                    if(draft[key]!=value)Render(true);
+                    return;
+                }
+            }
             undo=draft.Copy();draft[key]=value;
             if(key=="Layout")group="general";
             Render(true);

@@ -1,6 +1,6 @@
-# Chaser 1.0.2 · Windows x64 build
+# Chaser 1.0.3-dev · Windows x64 build
 
-This is the source companion to the 16 December 2026 portable build. It includes the modified Rust workspace, native support code, the launcher, artwork, default controls, locked dependencies and build scripts. Keep the player ZIP and source archive available together. Neither needs a game installation to compile.
+These instructions cover the 1.0.3-dev source tree. It includes the modified Rust workspace, native support code, the launcher, artwork, default controls, locked dependencies and build scripts. Keep the player ZIP and source archive available together. Neither needs a game installation to compile.
 
 ## Build from the source archive
 
@@ -23,6 +23,8 @@ The release kit intentionally omits the private development script and uses the 
 & 'D:\Builds\Chaser-check\Checks.exe' unit 'D:\Builds\Chaser-tests'
 cargo test --locked --lib -p larp-core --features chaser-portable
 ```
+
+The optional command **Checks.exe components** takes an external test directory and an external input directory. Supply the official files described in the launcher guide under separate Streamline, FSR, XeSS and OptiScaler subdirectories of the input directory. It verifies import, hash checks, profile isolation and launch plans without adding binaries to the source or player archive.
 
 The unit harness uses synthetic data. The separate `check`, `ui` and `route` modes need a compatible local development environment. The route harness requires an explicit isolated fixture. Never point it at real saves.
 

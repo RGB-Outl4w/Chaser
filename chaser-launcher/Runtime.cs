@@ -45,7 +45,7 @@ namespace Chaser
         }
         // The same contract as scripts/chaser.ps1 and chaser-test-data.ps1.
         // The shipped launcher does not need PowerShell or a personal profile.
-        public static ProcessStartInfo Plan(Store store,Gpu gpu,Session session,bool execute)
+        public static ProcessStartInfo Plan(Store store,Gpu gpu,Session session,bool execute,bool allowGeneration=true)
         {
             var b=store.Saved;
             Profiles.Validate(b);
@@ -70,16 +70,42 @@ namespace Chaser
             foreach (var o in Profiles.Options)
                 if (o.Variable!=null && o.Reason(b)=="" && (b[o.Key]!="auto" || o.Key=="Prompts"))
                     e[o.Variable]=b[o.Key];
-            if (b["Upscaler"]=="dlss") e["LARP_UPSCALER_SCALE"]=Profiles.Ratio(b["Scale"]);
-            e["LARP_RR"]="off";
-            bool fg=execute && b.Get("Generation")=="2x" && Generation.Ready(gpu,b,store.User);
-            e["LARP_FRAME_GENERATION"]=fg?"2":"0";
-            if(fg)
+            if(b["Upscaler"]!="off")e["LARP_UPSCALER_SCALE"]=Profiles.Ratio(b["Scale"]);
+            if(execute && b["Upscaler"]=="fsr")
             {
-                e["LARP_FRAME_GENERATOR"]="dlss";
-                e["LARP_STREAMLINE_DIR"]=Path.Combine(store.User,"Streamline");
+                if(!Generation.Amd.Verified(store.User))throw new InvalidDataException("fsrMissing");
+                e["LARP_FSR_PATH"]=Path.Combine(store.User,"FSR");
             }
+            e["LARP_RR"]="off";
+            // Only one owner of presentation. Never load these libraries for probes,
+            // or activate a mode the player declined at the launch prompt.
+            e["LARP_FRAME_GENERATION"]="0";
             e["LARP_XESS_FG"]="0";
+            if(execute && allowGeneration && Generation.Ready(gpu,b,store.User))
+            {
+                session.FgAttempt=true;
+                switch(b.Get("Generation"))
+                {
+                    case "2x":
+                        e["LARP_FRAME_GENERATION"]="2";
+                        e["LARP_FRAME_GENERATOR"]="dlss";
+                        e["LARP_STREAMLINE_DIR"]=Path.Combine(store.User,"Streamline");
+                        break;
+                    case "fsr":
+                        e["LARP_FRAME_GENERATION"]="2";
+                        e["LARP_FRAME_GENERATOR"]="fsr";
+                        e["LARP_FSR_PATH"]=Path.Combine(store.User,"FSR");
+                        break;
+                    case "xess":
+                        e["LARP_REFLEX"]="off"; // XeLL controls latency during XeFG.
+                        e["LARP_XESS_FG"]="2";
+                        e["LARP_XESS_PATH"]=Path.Combine(store.User,"XeSS");
+                        break;
+                    case "opti":
+                        e["CHASER_OPTISCALER"]="1";
+                        break;
+                }
+            }
             e["LARP_FRAME_WARP"]="off";
             if (b.On("Panel")) e["LARP_OVERLAY_THEME"]="chaser";
             e["LARP_LAZY_PIPELINES"]=execute && b.On("FullPrecompile") ? "0" : "1";

@@ -58,6 +58,82 @@ fn load_library(_path: &Path) -> Result<(), u32> {
     Err(0)
 }
 
+/// An explicit launcher selection with the other generators off. Keep the
+/// general mod loader disabled. No DLL search in the game or its parent.
+#[cfg(feature = "chaser-portable")]
+pub fn start_optiscaler() -> anyhow::Result<Option<Vec<std::fs::File>>> {
+    use anyhow::ensure;
+    use std::env::{current_exe, var};
+
+    if var("CHASER_OPTISCALER").as_deref() != Ok("1") {
+        return Ok(None);
+    }
+    let enabled = |key: &str, value: &str| var(key).as_deref() == Ok(value);
+    ensure!(
+        enabled("CHASER_PORTABLE", "1")
+            && enabled("LARP_NO_MODS", "1")
+            && enabled("LARP_FRAME_GENERATION", "0")
+            && enabled("LARP_XESS_FG", "0")
+            && enabled("LARP_FRAME_WARP", "off")
+            && enabled("LARP_UPSCALER", "dlss"),
+        "OptiScaler: conflicting presentation settings"
+    );
+    let exe = current_exe()?;
+    let root = exe.parent().and_then(Path::parent).ok_or_else(|| anyhow::anyhow!("no portable root"))?;
+    let user = root.join("User");
+    let directory = user.join("OptiScaler");
+    let fsr = user.join("FSR");
+    let dll = directory.join("OptiScaler.dll");
+    // Match the exact v0.9.5 binary and our restricted settings, including
+    // when the host is invoked outside the launcher.
+    let config = include_str!("../../../chaser-launcher/OptiScaler.ini").replace("\r\n", "\n");
+    // Upstream also tries to save XeFG flags while using FSR. Keep our
+    // launcher-managed configuration read-only for this run, not on disk.
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(1); // FILE_SHARE_READ
+    }
+    let file = options.read(true).open(directory.join("OptiScaler.ini"))?;
+    let mut bytes = Vec::new();
+    use std::io::Read;
+    (&file).take(config.len() as u64 + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes == config.as_bytes(), "OptiScaler: unverified configuration");
+    // The plugin searches both directories for optional providers. Recheck
+    // pins in the child and keep read handles through presentation, even for
+    // providers loaded lazily. Stream reads to avoid a second DLL-sized copy.
+    ensure!(
+        std::fs::read_dir(&directory)?.count() == 2 && std::fs::read_dir(&fsr)?.count() == 3,
+        "OptiScaler: unexpected files"
+    );
+    let mut files = vec![file];
+    for (path, pin) in [
+        (dll.clone(), "c5e2bc3467a7f4bf7ca17a5b974c39852503d5bb9c9cd75b57beb451e128a36e"),
+        (
+            fsr.join("amd_fidelityfx_loader_dx12.dll"),
+            "caad22187ba608284ec912135202ae15506be944ad2e3c1689ad944631c417c7",
+        ),
+        (
+            fsr.join("amd_fidelityfx_upscaler_dx12.dll"),
+            "e4e6c7b867b8f8767ebf710fd97187d21432542458ca55e816b7b2803fe97834",
+        ),
+        (
+            fsr.join("amd_fidelityfx_framegeneration_dx12.dll"),
+            "b396b2a6655e810516ba9bb2f18ede931cbcd1271b789e92d9887cfe759c4ae9",
+        ),
+    ] {
+        let handle = options.open(path)?;
+        let mut hash = blake3::Hasher::new();
+        hash.update_reader(&handle)?;
+        ensure!(hash.finalize().to_hex().as_str() == pin, "OptiScaler: unverified runtime");
+        files.push(handle);
+    }
+    load_library(&dll).map_err(|code| anyhow::anyhow!("OptiScaler: load failed ({code})"))?;
+    tracing::info!("Chaser OptiScaler 0.9.5 loaded");
+    Ok(Some(files))
+}
+
 fn has_ext(path: &Path, ext: &str) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext))
 }

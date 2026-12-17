@@ -65,7 +65,7 @@ function Write-ChaserSourceZip {
         'apps\larp' = '(\.(rs|toml)$|\\chaser\.ico$)'
         'crates' = '(\.(rs|toml|cpp|h)$|\\(bcpack-tables\.bin|CREDITS\.txt|UPSTREAM-CHANGELOG\.md)|\\d3d12ma\\(LICENSE|NOTICES)\.txt|\\early_pipelines\\b99f876b74d4a77f\.txt)$'
         'third-party' = '(\.(c|h|mk)$|\\(COPYING|README|LICENSE|AUTHORS)$)'
-        'chaser-launcher' = '(\.(cs|xaml|manifest)$|\\(BUILD\.md|NOTICES\.txt|README\.(en|ru)\.md)|\\assets\\valley\.png|\\locales\\(ru|en)\.ini)$'
+        'chaser-launcher' = '(\.(cs|xaml|manifest)$|\\(BUILD\.md|OptiScaler\.ini|NOTICES\.txt|README\.(en|ru)\.md)|\\assets\\valley\.png|\\locales\\(ru|en)\.ini)$'
         'shaders\chaser-bindings' = '\.compute\.(cbvs|srvs|tsrvs|tuavs)$'
     }
     foreach ($pair in $sets.GetEnumerator()) {

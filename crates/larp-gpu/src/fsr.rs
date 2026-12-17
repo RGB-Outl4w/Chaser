@@ -406,7 +406,14 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             once_failed("dispatching", result);
             return;
         }
-        EVALUATED.fetch_add(1, Relaxed);
+        let previous = EVALUATED.fetch_add(1, Relaxed);
+        if cfg!(feature = "chaser") && previous == 0 {
+            tracing::info!(
+                input = format_args!("{}x{}", title.render[0], title.render[1]),
+                output = format_args!("{}x{}", title.upscale[0], title.upscale[1]),
+                "FSR: first frame evaluated"
+            );
+        }
         code = ffx::OK;
         // The frame's depth, motion vectors and camera, for the frame
         // generated at its present.

@@ -18,8 +18,9 @@ using static Chaser.Design;
 
 [assembly: AssemblyTitle("Chaser")]
 [assembly: AssemblyProduct("Chaser")]
-[assembly: AssemblyVersion("1.0.2.0")]
-[assembly: AssemblyFileVersion("1.0.2.0")]
+[assembly: AssemblyVersion("1.0.3.0")]
+[assembly: AssemblyFileVersion("1.0.3.0")]
+[assembly: AssemblyInformationalVersion("1.0.3-dev")]
 
 namespace Chaser
 {
@@ -156,6 +157,7 @@ namespace Chaser
             foreach(string name in pages)
             {
                 var tab=Act(T(name),()=>Navigate(name));
+                tab.SetResourceReference(FocusVisualStyleProperty,"SidebarFocus");
                 tab.HorizontalContentAlignment=HorizontalAlignment.Stretch;tab.Padding=new Thickness(0);
                 tab.BorderThickness=new Thickness(0);tab.Height=53;
                 nav[name]=tab;menu.Children.Add(tab.Gap(10,2,10,2));

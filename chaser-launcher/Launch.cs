@@ -162,8 +162,21 @@ namespace Chaser
                 if((!Gpu.Name.Contains("RTX 5060") || Gpu.Uma!=0 || Profiles.Classify(prepared)=="Custom") &&
                     !Confirm(T("customHardware"),T("customExplain"),T("continue")))return;
                 if(failure!="" && !Confirm(T("recovery"),T(failure)+"\n\n"+T("tryAgainHint"),T("retry")))return;
-                if(prepared.Get("Generation")=="2x" &&
-                    !Confirm(T("option.Generation"),T(Generation.Ready(Gpu,prepared,store.User)?"fgWarning":"fgMissing"),T("continue")))return;
+                if(prepared["Upscaler"]=="fsr" && !await Task.Run(()=>Generation.Amd.Verified(store.User)))
+                {
+                    Navigate("Advanced");Tell(T("value.fsr"),T("fsrMissing"));return;
+                }
+                bool approved=false;
+                if(Generation.Requested(prepared))
+                {
+                    string reason=Generation.Reason(Gpu,prepared);
+                    var missing=reason=="" ? await Task.Run(()=>MissingComponent(prepared)) : null;
+                    approved=reason=="" && missing==null;
+                    string notice=approved ? T("fgWarning") : (reason!="" ? T(reason) : T("fgNeed",missing.Version))+"\n\n"+T("fgMissing");
+                    if(approved && prepared["Generation"]=="opti")notice+="\n\n"+T("fgThirdParty");
+                    if(approved && prepared["Generation"]=="xess")notice+="\n\n"+T("fgXeLL");
+                    if(!Confirm(Metric("Generation",prepared["Generation"]),notice,T(approved?"continue":"fgNative")))return;
+                }
                 if(!NoOtherGame())return;
                 if(Dirty)store.Save(prepared);
                 undo=null;
@@ -175,33 +188,36 @@ namespace Chaser
                     space=Space.Check(store,prepared);
                     if(space.Blocked)throw new InvalidDataException("diskLow");
                 });
-                new Bag {["Profile"]=store.ProfileId,["Layout"]=prepared["Layout"]}.Save(store.Pending);
                 metrics=new Session();
-                var plan=Runtime.Plan(store,Gpu,metrics,true);
+                var plan=await Task.Run(()=>Runtime.Plan(store,Gpu,metrics,true,approved));
                 ConfigureCheck(plan);
+                new Bag {["Profile"]=store.ProfileId,["Layout"]=prepared["Layout"]}.Save(store.Pending);
                 game=Runtime.Start(plan,metrics);
                 playing=true;failure="";minimized=false;diskAlert=false;pulses=0;Status();
                 var child=game;
                 await Task.Run(()=>child.WaitForExit());
                 playing=false;
-                var row=metrics.Finish(child.ExitCode,prepared,Gpu.Id);
+                var row=metrics.Finish(child.ExitCode,prepared,Gpu.Id,Gpu,nvState);
                 failure=metrics.FirstFailure;
                 child.Dispose();game=null;
                 if(store.Global.Get("History","1")=="1")row.Save(Path.Combine(store.Metrics,time+".ini"));
                 store.ReadBindings();draft=store.Saved.Copy();
                 if(row.On("Clean"))
                 {
-                    if(Session.Confirmed(row))
-                    {
-                        if(prepared.Get("Generation")!="2x")store.RecordGood();
-                    }
-                    else statusOverride=T(row.On("Unverified")?"notEvaluated":row.On("Fallback")?"fallbackStatus":"modePending");
+                    if(Session.Confirmed(row))store.RecordGood();
+                    else if(row.On("Unverified") || row.On("Fallback") || row.On("ModeUnknown") || row.On("Incomplete"))
+                        statusOverride=T(row.On("Unverified")?"notEvaluated":row.On("Fallback")?"fallbackStatus":"modePending");
                     try { await Task.Run(()=>Runtime.Learn(store,metrics)); }
                     catch(Exception) {statusOverride=T("historyWarning");}
                 }
                 File.Delete(store.Pending);
                 space=await Task.Run(()=>Space.Check(store,draft));
-                if(failure!=""){Navigate("Settings");Tell(T("recovery"),T(failure)+Session.DeviceCodes(row)+"\n\n"+T("recoverHint"));}
+                if(failure!="")
+                {
+                    if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;
+                    Navigate("Settings");
+                    ShowFailure(row,true);
+                }
             }
             catch(Exception ex)
             {

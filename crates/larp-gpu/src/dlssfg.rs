@@ -641,6 +641,57 @@ fn texture(desc: &D3D12_RESOURCE_DESC, state: D3D12_RESOURCE_STATES) -> Option<I
     }
 }
 
+/// OptiScaler 0.9.5 copies the input descriptor verbatim into
+/// CreateCommittedResource. A placed or reserved motion texture can carry
+/// alignment, layout and flags that are illegal for a committed copy.
+#[cfg(feature = "chaser")]
+fn opti_desc(mut desc: D3D12_RESOURCE_DESC) -> D3D12_RESOURCE_DESC {
+    desc.Alignment = 0;
+    desc.Layout = windows::Win32::Graphics::Direct3D12::D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+    desc
+}
+
+/// Keep the same pixels and format. The existing list owns the scratch slot
+/// until retirement and OptiFG copies it on this list during NGX evaluation.
+#[cfg(feature = "chaser")]
+pub(crate) fn opti_vectors(list: &HostList, title: This) -> Option<*mut std::ffi::c_void> {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var("CHASER_OPTISCALER").as_deref() == Ok("1")) {
+        return None;
+    }
+    let source = crate::resource::host_resource(title)?;
+    let (desc, _) = describe(source);
+    let shape = opti_desc(desc);
+    static POOL: Mutex<Vec<Arc<(D3D12_RESOURCE_DESC, ID3D12Resource)>>> = Mutex::new(Vec::new());
+    let slot = {
+        let mut pool = held(&POOL);
+        match copy_slot(&pool, |entry| entry.0 == shape)? {
+            CopySlot::Reuse(i) => pool[i].clone(),
+            new => {
+                let item = Arc::new((shape, texture(&shape, INPUT_REST)?));
+                if let CopySlot::Replace(i) = new {
+                    pool[i] = item.clone();
+                } else {
+                    pool.push(item.clone());
+                }
+                item
+            }
+        }
+    };
+    crate::list::uses(list, title, D3D12_RESOURCE_STATE_COPY_SOURCE.0 as u32);
+    // SAFETY: the title's shader-readable input allows copy reads. The
+    // exclusive destination returns to OptiFG's expected read state.
+    unsafe {
+        list.list.ResourceBarrier(&[transition(&slot.1, INPUT_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
+        list.list.CopyResource(&slot.1, source);
+        list.list.ResourceBarrier(&[transition(&slot.1, D3D12_RESOURCE_STATE_COPY_DEST, INPUT_REST)]);
+    }
+    let raw = slot.1.as_raw();
+    list.hold(Box::new(slot));
+    Some(raw)
+}
+
 /// Reuses idle copies of the same shape, or makes a pair in a free slot.
 /// If all six are held by lists or presents, this frame skips generation.
 fn input_copies(depth: &ID3D12Resource, vectors: &ID3D12Resource) -> Option<Arc<InputCopies>> {
@@ -1718,7 +1769,10 @@ pub(crate) fn present(
     p.anew = false;
     p.earlier = Some(view);
     RESETS.fetch_add(u64::from(reset), Relaxed);
-    GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
+    let previous = GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
+    if cfg!(feature = "chaser") && previous == 0 && generator == Generator::Fsr {
+        tracing::info!("FSR frame generation: first dispatch submitted");
+    }
     // The first generated frame now; the others and the title's own at
     // even steps of its frame time.
     p.show(host, Shown::Generated(0));
@@ -2260,6 +2314,33 @@ pub(crate) fn report(frames: f64) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "chaser")]
+    #[test]
+    fn opti_copy_normalizes_placement_only() {
+        use windows::Win32::Graphics::Direct3D12::*;
+        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R16G16_FLOAT, DXGI_SAMPLE_DESC};
+        let src = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Alignment: 4096,
+            Width: 1280,
+            Height: 720,
+            MipLevels: 1,
+            DepthOrArraySize: 1,
+            Format: DXGI_FORMAT_R16G16_FLOAT,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Layout: D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE,
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+        };
+        let expected = D3D12_RESOURCE_DESC {
+            Alignment: 0,
+            Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
+            Flags: D3D12_RESOURCE_FLAG_NONE,
+            ..src
+        };
+        assert_eq!(super::opti_desc(src), expected);
+        assert_eq!(super::opti_desc(expected), expected);
+    }
+
     use super::{Arc, COPY_SLOTS, CopySlot, copy_slot};
 
     #[test]

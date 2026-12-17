@@ -30,7 +30,7 @@ if ($BuildEngine) {
             CARGO_PROFILE_RELEASE_LTO = 'fat'
             CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
             LARP_OPUS_SRC = '..\..\third-party\opus-1.5.2'
-            VODKA_BUILD_ID = 'chaser-portable-1.0.2'
+            VODKA_BUILD_ID = 'chaser-portable-1.0.3-dev'
         }
         Push-Location $root
         try {
@@ -95,7 +95,8 @@ $refs += @('System.IO.Compression','System.IO.Compression.FileSystem')
 $flags = @('/nologo','/nostdlib+','/noconfig','/target:winexe','/platform:x64','/optimize+','/deterministic+','/langversion:latest','/utf8output','/warnaserror+',
     "/win32icon:$root\apps\larp\chaser.ico","/win32manifest:$src\Chaser.manifest","/pathmap:$root=.",
     "/resource:$temp\files.txt,Manifest","/resource:$src\assets\valley.png,Valley","/resource:$root\apps\larp\chaser.ico,Juice",
-    "/resource:$src\locales\en.ini,English","/resource:$src\locales\ru.ini,Russian","/resource:$src\Theme.xaml,Theme")
+    "/resource:$src\locales\en.ini,English","/resource:$src\locales\ru.ini,Russian","/resource:$src\Theme.xaml,Theme",
+    "/resource:$src\OptiScaler.ini,OptiConfig")
 foreach ($library in $refs) { $flags += "/reference:$framework\$library.dll" }
 foreach ($layout in 'Hybrid','Rdr2','Standard','Stock') { $flags += "/resource:$temp\$layout.ini,$layout" }
 $sources = @(Get-ChildItem -LiteralPath $src -Filter *.cs -File | Sort-Object Name | ForEach-Object FullName)

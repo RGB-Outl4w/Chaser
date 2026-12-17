@@ -1,4 +1,4 @@
-# Chaser 1.0.2 · Windows x64
+# Chaser 1.0.3-dev · Windows x64
 
 [Русская инструкция](README.ru.md) · [License](LICENSE.txt) · [Component notices](NOTICES.txt)
 
@@ -79,8 +79,24 @@ This workaround helped on one RTX 5060 after repeated DXGI device losses. It can
 Both options below are off by default in **Advanced → Experimental**.
 
 - **Precompile all available pipelines** moves more compilation into loading. It can take several minutes and use several GiB of cache. The available set depends on your previous sessions. Some new variants can still stall. Switch off to resume selective startup without deleting the cache.
-- **DLSS Frame Generation → 2×** requests one generated frame per native frame. Use a GeForce RTX 40 or 50 series, DLSS, Reflex On, a 30 FPS cap, HDR off and VSync off. Check the [official NVIDIA Streamline 2.14.16 SDK and license](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). The portable ZIP omits these optional DLLs. From the SDK's `bin/x64` directory copy only the following six release files to `User/Streamline` beside Chaser.exe. Keep the folder free of other files.
 
-`sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlssg.dll`
+### Experimental Frame Generation
 
-The launcher checks all six hashes. If prerequisites fail, Continue uses native frames. Streamline reports do not prove displayed FPS or latency. Watch for visual artifacts, pacing issues and crashes. Choose Off to return to native rendering. Hold Shift while opening Chaser if direct launch is enabled. A 2× request leaves the last verified native recovery profile intact.
+Use **Advanced → Jump to section → Experimental**. Select one 2× method. Keep the 30 FPS cap, HDR off and VSync off. **Review changes** previews compatible settings before you save them. At a 30 FPS input, motion artifacts, lag, uneven pacing and crashes are possible. Start with generation off.
+
+| Method | Input and requirements | Official component and folder to select |
+|---|---|---|
+| NVIDIA DLSS | GeForce RTX 40/50, DLSS and Reflex On or Boost | [Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) · bin/x64 |
+| AMD FSR | DLSS or FSR upscaling | [FidelityFX SDK 2.4.0](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/signedbin) · Kits/FidelityFX/signedbin |
+| Intel XeSS | DLSS or FSR upscaling. XeLL takes over from Reflex for this run | [XeSS SDK 3.0.2](https://github.com/intel/xess/releases/tag/v3.0.2) · bin |
+| OptiScaler + FSR | DLSS input. An external plugin manages presentation and HUD handling | FidelityFX above, then the extracted [OptiScaler 0.9.5](https://github.com/optiscaler/OptiScaler/releases/tag/v0.9.5) folder |
+
+If the chosen adapter cannot use the preset, **Advanced → Review changes** offers a compatible draft without enabling extra components. On RTX 20/30 start with DLSS model K and try AMD or Intel generation. For other vendors choose **AMD FSR** under Upscaler, disable Reflex and use the FidelityFX setup button. Turn off hardware RT if unsupported. FSR upscaling can also run without generation. DLAA requires DLSS. These combinations need testing on each GPU.
+
+**Check or set up** lists the exact files. Review each project's license and extract the original release separately. Select the folder containing the listed DLLs. Chaser verifies their hashes and copies only those files into its own User folder. Existing valid Streamline installs still work. For a failed verification move the indicated component folder aside and retry. Never place optional DLLs in Engine or the game directory. Do not run OptiScaler's game installer for Chaser. Chaser supplies a restricted configuration for its plugin, keeps ordinary mods off and never combines generators.
+
+At launch, unavailable generation can be skipped explicitly. If FSR upscaling itself is missing, install FidelityFX or change Upscaler. **Performance** reports SDK signals separately from native intervals. A loaded plugin or a submitted frame cannot establish displayed cadence or latency. To return to the reference profile, disable generation and use DLSS. Hold Shift when opening Chaser to bypass direct launch.
+
+### Troubleshooting a crash
+
+Open **Details** at recovery or **Performance → Troubleshoot** on a failed session. Check the last stage, process exit, DirectX removal reason if reported, and memory samples. **Copy diagnostic report** copies fixed labels and numeric fields including adapter type and driver information where available. Review it before sharing. Nothing is uploaded. You can preview a retry without generation or restore a working profile. Experimental generation and FSR upscaling sessions never replace that backup.

@@ -33,11 +33,13 @@ namespace Chaser
         static readonly Regex Card = new Regex(@"card memory summary .*? card_mb=(\d{1,8}) budget_mb=(\d{1,8}) target_mb=(\d{1,8}).*?refused=(\d{1,10}) level=(\d{1,3})");
         static readonly Regex Frames = new Regex(@"Chaser present block first=(\d{1,9}) intervals_us=\[([0-9, ]{1,2000})\]");
         static readonly Regex Sizes = new Regex(@"upscaler=""([^""]{1,24})"".*?max_render=(\d{1,5})x(\d{1,5}) max_upscale=(\d{1,5})x(\d{1,5})");
-        static readonly Regex Evaluated = new Regex(@"DLSS: first frame evaluated input=(\d{1,5})x(\d{1,5}) output=(\d{1,5})x(\d{1,5})");
+        static readonly Regex Evaluated = new Regex(@"(?:DLSS|FSR): first frame evaluated input=(\d{1,5})x(\d{1,5}) output=(\d{1,5})x(\d{1,5})");
         public static readonly string[] Fields = { "Schema","Duration","StartMs","Frames","AverageUs","P99Us","WorstUs","Over50","Waits","WorstWait",
             "PeakCard","Budget","Pressure","PeakRam","MaxPrep","RenderW","RenderH","OutputW","OutputH","Exit","Clean","Alerts","Observer","Dlss","Hdr","Reflex","Cap","Tier","Error","Unverified",
-            "HdrMode","ReflexMode","WarmMs","ObserverFrames","ObserverMeanNs","Incomplete","Fallback","ModeUnknown","RemovalReason","FgRequested","FgReported" };
-        public static readonly string[] Failures = { "", "gpuLost","outOfMemory","shaderFailure","wrongGpu","wrongScale","unclean","noWindow","noDlss","hostFailure","badGame" };
+            "HdrMode","ReflexMode","WarmMs","ObserverFrames","ObserverMeanNs","Incomplete","Fallback","ModeUnknown","RemovalReason","FgRequested","FgReported",
+            "FgMode","FgAttempt","OptiLoaded","StageId","FullPrecompile","ModelK","HardwareRt","Build",
+            "Vendor","DeviceId","VramMiB","Driver","MinFreeRam","MinFreeCommit","NvHeap","FsrRequested","FsrEvaluated" };
+        public static readonly string[] Failures = { "", "gpuLost","outOfMemory","shaderFailure","wrongGpu","wrongScale","unclean","noWindow","noDlss","hostFailure","badGame","fsrFailure" };
         static int Num(Match m,int index) => int.Parse(m.Groups[index].Value,CultureInfo.InvariantCulture);
         public void Fail(string cause) { if (FirstFailure=="") FirstFailure=cause; }
         public void Notify(string kind,long seconds)
@@ -46,26 +48,60 @@ namespace Chaser
             notices[kind]=seconds; Notice=kind; lastAlert=seconds; alerts++;
         }
         public string ActiveNotice => Clock.ElapsedMilliseconds/1000-lastAlert<15 ? Notice : "";
+        long minRam=long.MaxValue, minCommit=long.MaxValue;
         public void Sample(int useMiB, long available, long commit)
         {
             lock(this)
             {
                 PeakRam=Math.Max(PeakRam,useMiB);
+                if(available>=0)minRam=Math.Min(minRam,available/Space.MiB);
+                if(commit>=0)minCommit=Math.Min(minCommit,commit/Space.MiB);
                 if (available>=0 && commit>=0 && (available<5100*Space.MiB || commit<9200*Space.MiB))
                     Notify("lowRam",Clock.ElapsedMilliseconds/1000);
             }
         }
         int removalReason;
-        bool fgReported;
+        public bool FgAttempt;
+        int fgEvidence;
+        bool fsrEvaluated;
+        public static readonly string[] Stages={"starting","index","device","priority","warm","ready","done","history","bind","drain","finish","playing","closing"};
         const int DeviceRemoved=unchecked((int)0x887A0005);
         static readonly Regex ReasonCode=new Regex(@"0x([89a-fA-F][0-9a-fA-F]{7})\b");
         public static string DeviceCodes(Bag row)
         {
             int exit=row.Number("Exit"), reason=row.Number("RemovalReason");
-            if(exit!=DeviceRemoved && reason==0 && row.Number("Error")!=Array.IndexOf(Failures,"gpuLost"))return "";
+            if(exit!=DeviceRemoved && reason==0 && row.Number("Error")!=Array.IndexOf(Failures,"gpuLost"))
+                return exit==0?"":"\nExit 0x"+exit.ToString("X8")+(Symbol(exit)==""?"":" · "+Symbol(exit));
             string codes="\nDXGI · Exit 0x"+exit.ToString("X8");
             if(reason!=0)codes+=" · GetDeviceRemovedReason 0x"+reason.ToString("X8");
-            return codes;
+            string symbol=Symbol(reason!=0?reason:exit);
+            return symbol==""?codes:codes+"\n"+symbol;
+        }
+        public static string Symbol(int code)
+        {
+            switch(unchecked((uint)code))
+            {
+                case 0x887A0005:return "DXGI_ERROR_DEVICE_REMOVED";
+                case 0x887A0006:return "DXGI_ERROR_DEVICE_HUNG";
+                case 0x887A0007:return "DXGI_ERROR_DEVICE_RESET";
+                case 0x887A0020:return "DXGI_ERROR_DRIVER_INTERNAL_ERROR";
+                case 0x8007000E:return "E_OUTOFMEMORY";
+                case 0xC0000005:return "STATUS_ACCESS_VIOLATION";
+                default:return "";
+            }
+        }
+        public static string Failure(Bag row)
+        {
+            int id=row.Number("Error");
+            return id>0 && id<Failures.Length ? Failures[id] : "hostFailure";
+        }
+        public static string Report(Bag row)
+        {
+            var safe=Numeric(row);
+            string label=Failure(safe);
+            int stage=safe.Number("StageId",-1);
+            string last=stage>=0 && stage<Stages.Length?Stages[stage]:"unknown";
+            return "Chaser / "+label+" / "+last+DeviceCodes(safe)+"\n"+safe.Encode();
         }
         public void Observe(string line)
         {
@@ -91,11 +127,19 @@ namespace Chaser
             if (line.Length>16384) return;
             lock(this)
             {
-                if(line.Contains("DLSS frame generation: running") && line.Contains("presented_each=2") && line.Contains("status=0x0"))fgReported=true;
+                if(line.Contains("frame generation:"))
+                {
+                    if(line.Contains("DLSS frame generation: running") && Regex.IsMatch(line,@"\bpresented_each=2\b") &&
+                        Regex.IsMatch(line,@"\bstatus=0x0\b"))fgEvidence=1;
+                    else if(line.Contains("FSR frame generation: first dispatch submitted"))fgEvidence=2;
+                    else if(line.Contains("XeSS frame generation: generating ") && Regex.IsMatch(line,@"\bshown=2\b"))fgEvidence=3;
+                }
+                else if(line.Contains("Chaser OptiScaler 0.9.5 loaded"))fgEvidence=4;
                 if (line.Contains("E_OUTOFMEMORY") || line.Contains("0x8007000E")) Fail("outOfMemory");
 
                 else if (line.Contains("shader replacement refused") || line.Contains("shader replacement not used")) Fail("shaderFailure");
                 else if (line.Contains("DLSS: a call failed")) Fail("noDlss");
+                else if (line.Contains("FSR: a call failed") || line.Contains("FSR: the title's upscaler context was not made"))Fail("fsrFailure");
                 else if (line.Contains("Chaser render adapter luid="))
                 {
                     var m=Regex.Match(line,@"Chaser render adapter luid=(\d+)");
@@ -112,7 +156,7 @@ namespace Chaser
                     var m=Warm.Match(line);
                     if (m.Success && LastFrame==0) { Stage=m.Groups[1].Value; Done=Num(m,2); Total=Num(m,3); }
                 }
-                else if (!Dlss && line.Contains("max_render="))
+                else if (!Dlss && !fsrEvaluated && line.Contains("max_render="))
                 {
                     var m=Sizes.Match(line);
                     if (m.Success)
@@ -120,12 +164,13 @@ namespace Chaser
                         RenderW=Num(m,2); RenderH=Num(m,3); OutputW=Num(m,4); OutputH=Num(m,5);
                     }
                 }
-                else if (line.Contains("DLSS: first frame evaluated"))
+                else if (line.Contains("DLSS: first frame evaluated") || line.Contains("FSR: first frame evaluated"))
                 {
                     var m=Evaluated.Match(line);
                     if (m.Success)
                     {
-                        Dlss=true;
+                        if(line.Contains("DLSS: first frame evaluated"))Dlss=true;
+                        else fsrEvaluated=true;
                         RenderW=Num(m,1); RenderH=Num(m,2); OutputW=Num(m,3); OutputH=Num(m,4);
                     }
                 }
@@ -140,7 +185,7 @@ namespace Chaser
                         if (!int.TryParse(part,out int us) || us<=0) continue;
                         hist[Math.Min(hist.Length-1,(int)(((long)us+99)/100))]++;
                         intervals++; sumUs+=us; maximumUs=Math.Max(maximumUs,us);
-                        if(us>50000) over50++;
+                        if(us>=50000) over50++;
                     }
                 }
                 else if (line.Contains("card memory summary"))
@@ -240,7 +285,7 @@ namespace Chaser
             for(int i=0;i<hist.Length;i++) if ((target-=hist[i])<=0) return i*100;
             return 0;
         }
-        public Bag Finish(int exit,Bag profile,string expected)
+        public Bag Finish(int exit,Bag profile,string expected,Gpu gpu=null,string heap="")
         {
             Clock.Stop();
             if (RenderId!=expected && Device) Fail("wrongGpu");
@@ -248,29 +293,43 @@ namespace Chaser
             // Setup and menu frames are presented before the first DLSS
             // evaluation. Closing here is legitimate. Keep the last known
             // good profile until we have observed the requested renderer.
-            bool unverified=intervals==0 || (profile.Get("Upscaler")=="dlss" && !Dlss);
+            bool fsr=profile.Get("Upscaler")=="fsr";
+            bool unverified=intervals==0 || (profile.Get("Upscaler")=="dlss" && !Dlss) || (fsr && !fsrEvaluated);
             if(unverified)RenderW=RenderH=0;
             if (exit!=0) Fail(exit==DeviceRemoved?"gpuLost":"hostFailure");
             if (!Device || (intervals==0 && !Ended)) Fail("noWindow");
             if (!Ended || !Idle) Fail("unclean");
-            string requested=profile.Get("Reflex","off");
-            bool unknown=(profile.On("Hdr") && hdrMode==0) || (requested!="off" && reflexMode==0);
-            bool fallback=(profile.On("Hdr") && hdrMode>=2) ||
+            int fg=Generation.Id(profile);
+            // A submitted FSR dispatch or an SDK report is evidence for its own
+            // backend only. Loading OptiScaler alone cannot prove interpolation.
+            bool reported=fg>0 && fg<=3 && fgEvidence==fg;
+            string requested=fg==3 && FgAttempt ? "off" : profile.Get("Reflex","off");
+            bool unknown=(profile.On("Hdr") && hdrMode==0) || (requested!="off" && reflexMode==0) ||
+                (fg>0 && FgAttempt && !reported);
+            bool fallback=(fg>0 && !FgAttempt) || (profile.On("Hdr") && hdrMode>=2) ||
                 (requested!="off" && reflexMode>=3) || (requested=="boost" && reflexMode==1);
             bool partial=incomplete || (Observer && !observerEnd) ||
                 (profile.Get("Adaptive")=="observe" && !Observer);
+            int driver=0;
+            if(gpu?.Vendor==0x10de && Regex.IsMatch(gpu.Driver??"",@"^[0-9]{3}\.[0-9]{2}$"))
+                int.TryParse(gpu.Driver.Replace(".",""),out driver);
             var values = new long[]{1,Clock.ElapsedMilliseconds,StartupMs,intervals,intervals==0?0:sumUs/intervals,P99(),maximumUs,over50,
                 Stalls,WorstWait,PeakCard,Budget,Pressure,PeakRam,MaxPrep,RenderW,RenderH,OutputW,OutputH,exit,
                 FirstFailure==""?1:0,alerts,Observer?1:0,Dlss?1:0,Hdr?1:0,Reflex?1:0,profile.Number("Cap"),
                 Array.IndexOf(Profiles.Presets,Profiles.Classify(profile)),Array.IndexOf(Failures,FirstFailure),unverified?1:0,
                 hdrMode,reflexMode,warmMs,observedFrames,observedFrames>0 && !partial?observedNs/observedFrames:0,
-                partial?1:0,fallback?1:0,unknown?1:0,removalReason,profile.Get("Generation")=="2x"?1:0,fgReported?1:0};
+                partial?1:0,fallback?1:0,unknown?1:0,removalReason,fg>0?1:0,reported?1:0,
+                fg,FgAttempt?1:0,fg==4 && fgEvidence==4?1:0,Array.IndexOf(Stages,Stage),profile.On("FullPrecompile")?1:0,
+                profile.Get("Model")=="K"?1:0,profile.Get("Ray")=="hardware"?1:0,10300,
+                gpu?.Vendor??0,gpu?.Device??0,(gpu?.Vram??0)/Space.MiB,driver,
+                minRam==long.MaxValue?-1:minRam,minCommit==long.MaxValue?-1:minCommit,heap=="nvActive"?1:heap=="nvMissing"?2:0,
+                fsr?1:0,fsrEvaluated?1:0};
             var b=new Bag();
             for(int i=0;i<Fields.Length;i++) b[Fields[i]]=values[i].ToString(CultureInfo.InvariantCulture);
             return b;
         }
         public static bool Confirmed(Bag row) =>
-            row.On("Clean") && !row.On("Unverified") && !row.On("Fallback") &&
+            row.On("Clean") && !row.On("FgRequested") && !row.On("FsrRequested") && !row.On("Unverified") && !row.On("Fallback") &&
             !row.On("ModeUnknown") && !row.On("Incomplete");
         public static Bag Numeric(Bag source)
         {

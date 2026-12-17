@@ -40,10 +40,10 @@ namespace Chaser
             Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));
             UpdateLayout();
         }
-        void Shot(string file)
+        void Shot(string file, FrameworkElement element=null)
         {
             Pump();
-            var element=(FrameworkElement)Content;
+            if(element==null)element=(FrameworkElement)Content;
             var bmp=new RenderTargetBitmap((int)element.ActualWidth,(int)element.ActualHeight,96,96,PixelFormats.Pbgra32);
             bmp.Render(element);
             var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(bmp));
@@ -74,8 +74,12 @@ namespace Chaser
                     Width=width;Height=width==860?540:width==1490?880:728;Pump();
                     foreach (string key in pages)
                     {
-                        nav[key].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        var tab=nav[key];
+                        tab.Focus();tab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         Pump();
+                        if(tab.FocusVisualStyle==null || !(tab.Template.FindName("focus",tab) is Border focus) ||
+                            focus.BorderBrush!=null)
+                            throw new Exception("Sidebar click focus outline "+key);
                         if(key!=page || pane.ActualWidth<720 || pane.ActualHeight<400 || !play.IsEnabled)
                             throw new Exception($"page {key} {pane.ActualWidth} {pane.ActualHeight} {problem}");
                         if(status.ActualWidth<550 || status.ActualHeight>47 || Grid.GetColumn(status)!=1 || status.Text!=T("ready"))
@@ -90,6 +94,52 @@ namespace Chaser
                         }
                     }
                     Checks.Check(true,code+" "+width+" all tabs via clicks");
+                    if(width<=1160)
+                    {
+                        Navigate("Advanced");Pump();
+                        FindField(pane,T("jumpTo")).SelectedIndex=5;Pump();
+                        Checks.Check(((ScrollViewer)pane.Content).VerticalOffset>0 && FindField(pane,T("jumpTo")).SelectedIndex==0,
+                            code+" jump to experiments "+width);
+                        FindField(pane,Label("Generation")).SelectedIndex=4;Pump();
+                        Checks.Check(draft["Generation"]=="opti" && Descendants<Button>(pane).Any(b=>AutomationProperties.GetName(b)==T("fgCheck")),
+                            code+" only show setup for the selected method");
+                        Shot(code+"-fg-"+width);
+                        var crash=new Session{FgAttempt=true,Device=true,RenderId="17",Stage="playing"};
+                        crash.Sample(16600,5200*Space.MiB,13000*Space.MiB);
+                        crash.Observe(" ERROR device removed; device removed: test (0x887A0006)");
+                        var report=crash.Finish(unchecked((int)0x887A0005),draft,"17",Gpu,"nvMissing");
+                        bool displayed=false;
+                        Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
+                            if(dialog==null)return;
+                            try
+                            {
+                                var more=Descendants<Expander>(dialog).Single();
+                                more.IsExpanded=true;dialog.UpdateLayout();
+                                displayed=Descendants<Button>(dialog).Any(b=>AutomationProperties.GetName(b)==T("copyReport")) &&
+                                    RecoveryText(report).Contains("DXGI_ERROR_DEVICE_HUNG") && !RecoveryText(report).Contains("{0}");
+                                Shot(code+"-crash-"+width,(FrameworkElement)dialog.Content);
+                            }
+                            finally {dialog.DialogResult=false;}
+                        }));
+                        ShowFailure(report,true);
+                        Checks.Check(displayed && draft["Generation"]=="opti" && !modal,code+" crash detail and cancel "+width);
+                        Revert();Pump();
+                        FindField(pane,Label("Upscaler")).SelectedIndex=2;Pump();
+                        Checks.Check(draft["Upscaler"]=="fsr" && FindField(pane,Label("Scale")).Items.Count==4 &&
+                            FindField(pane,Label("Model"))==null,code+" FSR hides DLAA and disables model");
+                        Revert();Pump();
+                        Checks.Check(!Dirty && !Descendants<Button>(pane).Any(b=>AutomationProperties.GetName(b)==T("fgCheck")),
+                            code+" hide optional setup after undo");
+                        Change("Scale","native");Pump();
+                        Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
+                            if(dialog!=null)dialog.DialogResult=false;
+                        }));
+                        FindField(pane,Label("Upscaler")).SelectedIndex=2;Pump();
+                        Checks.Check(draft["Upscaler"]=="dlss" && draft["Scale"]=="native" &&
+                            FindField(pane,Label("Upscaler")).SelectedIndex==0 && !modal,
+                            code+" cancel FSR conversion keeps DLAA and restores selection");
+                        Revert();Pump();
+                    }
                     foreach(string issue in new[]{"badGame","badShaders"})
                     {
                         problem=issue;Navigate("Settings");Pump();

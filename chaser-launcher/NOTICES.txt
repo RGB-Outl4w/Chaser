@@ -1,4 +1,4 @@
-CHASER 1.0.1 • Windows x64 • 16 December 2026
+CHASER 1.0.3-dev • Windows x64
 
 Chaser is a modified VODKA compatibility layer and a separate Windows launcher.
 Chaser and VODKA are distributed under GPL-3.0-or-later. See LICENSE.txt.
@@ -12,7 +12,7 @@ https://github.com/skuza-oss/vodka
 LarpCity contributors
 https://github.com/gamingwithhomie69/larpcity
 Chaser includes compatible source adaptations and independently implemented
-changes informed by VODKA through v0.7.6. Source files retain their notices.
+changes informed by VODKA through v0.7.7. Source files retain their notices.
 
 The unmodified vendor components have separate license terms.
 Microsoft Direct3D 12 Agility SDK 1.620.2 — Engine\D3D12\LICENSE*.txt
@@ -27,3 +27,10 @@ The component list above applies to this portable build.
 Optional setup downloads separate VODKA sources and, when needed, Microsoft Windows SDK compiler tools with user approval.
 https://aka.ms/WinSDKLicenseURL
 https://www.nuget.org/packages/Microsoft.Windows.SDK.CPP/10.0.26100.7705
+
+Optional, separately obtained components for experimental rendering
+NVIDIA Streamline 2.14.16 — https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16
+AMD FidelityFX SDK 2.4.0 — https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK
+Intel XeSS SDK 3.0.2 and XeLL — https://github.com/intel/xess/releases/tag/v3.0.2
+OptiScaler 0.9.5 (GPL-3.0) — https://github.com/optiscaler/OptiScaler/releases/tag/v0.9.5
+Chaser includes its own configuration for OptiScaler. Obtain the optional runtimes and their license terms from their respective projects.

@@ -124,6 +124,21 @@ namespace Chaser
             catch (Exception ex) when (ex is ManagementException || ex is COMException || ex is UnauthorizedAccessException) {}
             return h;
         }
+        // Preview a usable native path on adapters the NVIDIA presets do not
+        // fit. Never turn on a third-party runtime or change a saved profile.
+        public static Bag ForAdapter(Gpu gpu,Bag profile)
+        {
+            var next=profile.Copy();
+            if(gpu.Dxr<11)next["Ray"]="off";
+            if(!gpu.Rtx)
+            {
+                next["Reflex"]="off";
+                if(next["Upscaler"]=="dlss")next["Upscaler"]="off";
+                if(next["Upscaler"]=="off" || next["Generation"]=="2x" || next["Generation"]=="opti")
+                    next["Generation"]="off";
+            }
+            return next;
+        }
         public string Problem(Gpu g, Bag b)
         {
             if (!Avx2) return "cpuMissing";

@@ -304,6 +304,8 @@ fn main() -> Result<()> {
             title_args,
         } => {
             // Mods load before the title is mapped and started, as LarpCity's do.
+            #[cfg(feature = "chaser-portable")]
+            let _opti_files = if execute { mods::start_optiscaler()? } else { None };
             if execute {
                 mods::start_ultrawide(exe.parent());
                 mods::load_mods();

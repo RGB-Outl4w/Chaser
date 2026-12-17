@@ -5,6 +5,16 @@
   <SolidColorBrush x:Key="line" Color="#364059"/>
   <SolidColorBrush x:Key="base" Color="#0E1320"/>
   <SolidColorBrush x:Key="pane" Color="#1B2032"/>
+  <!-- WPF draws a focus visual for keyboard navigation only. -->
+  <Style x:Key="SidebarFocus" TargetType="Control">
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Control">
+          <Border Margin="3" BorderThickness="1.5" CornerRadius="6" BorderBrush="#AFC9F2" IsHitTestVisible="False"/>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
   <Style TargetType="Button">
     <Setter Property="Background" Value="#1B2233"/>
     <Setter Property="Foreground" Value="{StaticResource ink}"/>
@@ -27,7 +37,13 @@
         <ControlTemplate.Triggers>
           <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="over" Property="Background" Value="#13FFFFFF"/></Trigger>
           <Trigger Property="IsPressed" Value="True"><Setter TargetName="over" Property="Background" Value="#26000000"/></Trigger>
-          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="focus" Property="BorderBrush" Value="#FFDB91"/></Trigger>
+          <MultiTrigger>
+            <MultiTrigger.Conditions>
+              <Condition Property="IsKeyboardFocused" Value="True"/>
+              <Condition Property="FocusVisualStyle" Value="{x:Null}"/>
+            </MultiTrigger.Conditions>
+            <Setter TargetName="focus" Property="BorderBrush" Value="#FFDB91"/>
+          </MultiTrigger>
           <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
         </ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value>

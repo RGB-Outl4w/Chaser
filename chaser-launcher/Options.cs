@@ -18,6 +18,7 @@ namespace Chaser
             var active=bindings ?? draft;
             string current=active.Get(key);
             var values=o.Values.Contains(current)?o.Values:o.Values.Concat(new[]{current});
+            if(key=="Scale" && draft.Get("Upscaler")=="fsr")values=values.Where(s=>s!="native");
             var field=Pick(Label(key),values.Select(s=>new Item(s,Metric(key,s))),current,v=>{
                 if(bindings==null)Change(key,v);
                 else { undo=draft.Copy(); Profiles.SetBinding(draft,key,v); Render(true); }
@@ -25,6 +26,7 @@ namespace Chaser
             field.IsEnabled=reason=="";
             var saved=bindings==null?store.Saved:Profiles.Map(store.Saved);
             string hint=reason==""?T("hint."+key):T(reason);
+            if(key=="Model" && reason=="" && Generation.OlderRtx(Gpu))hint=T("fgModelK");
             if(current!=saved.Get(key))hint+="   ·   "+T("was",Metric(key,saved.Get(key)));
             bool costly=(key=="Output" && draft["Output"].StartsWith("2560")) ||
                 (key=="Scale" && (current=="native" || current=="ultra")) || (key=="Ray" && current=="hardware") ||
@@ -33,10 +35,31 @@ namespace Chaser
         }
         FrameworkElement Advanced()
         {
-            var stack=V(Toolbar(),Text(T("restart"),14,Muted,false,true).Gap(0,0,0,15),Fit());
-            foreach (string key in new[]{"screen","image","latency","tuning","lab"})
+            string[] groups={"screen","image","latency","tuning","lab"};
+            var sections=new Dictionary<string,FrameworkElement>();
+            var row=Cols(-1,260);
+            row.Place(Text(T("restart"),14,Muted,false,true).Gap(0,0,12));
+            var stack=V(Toolbar(),row.Gap(0,0,0,15),Fit());
+            var scroll=Scroll(stack.Gap(0,3,11,14));
+            ComboBox jump=null;
+            var links=new[]{new Item("",T("jumpTo"))}.Concat(groups.Select(k=>new Item(k,T("section."+k))));
+            jump=Pick(T("jumpTo"),links,"",key=>{
+                if(!sections.TryGetValue(key,out var target))return;
+                jump.SelectedIndex=0;
+                scroll.ScrollToVerticalOffset(target.TranslatePoint(new Point(),stack).Y);
+                target.MoveFocus(new System.Windows.Input.TraversalRequest(System.Windows.Input.FocusNavigationDirection.First));
+            });
+            row.Place(jump,1);
+            foreach(string key in groups)
             {
-                var entries=Profiles.Options.Where(o=>o.Group==key).Select(o=>(UIElement)Choice(o)).ToList();
+                var entries=new List<UIElement>();
+                foreach(var option in Profiles.Options.Where(o=>o.Group==key))
+                {
+                    entries.Add(Choice(option));
+                    if(option.Key=="Generation" && Generation.Requested(draft))entries.Add(GenerationHelp());
+                    if(option.Key=="Upscaler" && draft["Upscaler"]=="fsr")
+                        entries.Add(Line(Generation.Amd.Version,T("fsrHelp"),Act(T("fgCheck"),()=>SetupGeneration(true))));
+                }
                 if (key=="screen")
                 {
                     entries.Insert(0,Line(T("adapter"),T("adapterHint"),AdapterPicker()));
@@ -50,15 +73,19 @@ namespace Chaser
                         Text(T(full?"fullWarmup":"hybrid"),14,Amber,true,true)));
                     entries.Add(Line(T("memoryGuard"),T("guardHint"),Text(T("managed"),14,Muted,true)));
                 }
-                if(key=="lab")entries.Add(Line(T("experiments"),T("experimentsHint"),Text(T("unavailable"),14,Muted,true,true)));
-                stack.Children.Add(Section(T("section."+key),entries.ToArray()));
+                sections[key]=Section(T("section."+key),entries.ToArray());
+                stack.Children.Add(sections[key]);
             }
             stack.Children.Add(H(Act(T("revert"),()=>Preview(store.Saved,T("revert"),T("restoreHint"))).Gap(0,0,10),
                 Act(T("restore"),RestoreDefaults)));
-            return Scroll(stack.Gap(0,3,11,14));
+            return scroll;
         }
         FrameworkElement Fit()
         {
+            string issue=hw?.Problem(Gpu,draft);
+            if(issue=="noDlss" || issue=="noReflex" || issue=="noRt")
+                return Box(Line(T("adapter"),T(issue),Act(T("fgAdjust"),()=>
+                    Preview(Hardware.ForAdapter(Gpu,draft),T("adapter"),T("fgAdjustHint")))),pad:0).Gap(0,0,0,18);
             long budget=Hardware.BudgetMiB(Gpu,draft);
             int estimate=Hardware.Estimate(Gpu,draft);
             bool known=estimate>=0 && budget>0;
@@ -145,7 +172,8 @@ namespace Chaser
                     if(DateTime.TryParseExact(r.Get("Time"),"yyyyMMdd-HHmmss-fff",CultureInfo.InvariantCulture,DateTimeStyles.None,out var date))
                         name=date.ToLocalTime().ToString("dd MMM  HH:mm")+"   ·   "+name;
                     var line=T("sessionLine",Num(r,"P99Us",1000),Num(r,"Waits"),Num(r,"WorstWait"),Num(r,"Pressure"));
-                    var detail=Act(T(r==latest?"details":"compareLast"),()=>Tell(name,Details(r)+(r==latest?"":"\n\n"+T("latest")+"\n"+Details(latest))));
+                    var detail=!r.On("Clean") ? Act(T("diagnose"),()=>ShowFailure(r,false)) :
+                        Act(T(r==latest?"details":"compareLast"),()=>Tell(name,Details(r)+(r==latest?"":"\n\n"+T("latest")+"\n"+Details(latest))));
                     string result=!r.On("Clean")?"incomplete":r.On("Unverified")?"unverified":r.On("Fallback")?"modeFallback":
                         r.On("ModeUnknown") || r.On("Incomplete")?"statusUnknown":"";
                     rows.Add(Line(name+(result==""?"":"   ·   "+T(result)),line,detail,195));
@@ -165,7 +193,16 @@ namespace Chaser
                 return T(code>0 && code<=maximum?prefix+code:"statusUnknown");
             }
             string text="\n"+T("observedModes",mode("ReflexMode","reflexState",5),mode("HdrMode","hdrState",4));
-            if(row.On("FgRequested"))text+="\n"+T(row.On("FgReported")?"fgResult":"fgNoResult");
+            if(row.On("FsrRequested"))text+="\n"+T(row.On("FsrEvaluated")?"fsrShown":"fsrUnknown");
+            if(row.On("FgRequested"))
+            {
+                int id=row.Number("FgMode",1);
+                string name=id>0 && id<Generation.Modes.Length ? Metric("Generation",Generation.Modes[id]) : T("statusUnknown");
+                string result=row.ContainsKey("FgAttempt") && !row.On("FgAttempt")?"fgSkipped":
+                    row.On("OptiLoaded")?"fgLoaded":!row.On("FgReported")?"fgNoResult":
+                    id==2?"fgSubmitted":id==3?"fgShown":"fgResult";
+                text+="\n"+name+" · "+T(result);
+            }
             if(row.Number("WarmMs",-1)>=0)text+="\n"+T("warmCost",Num(row,"WarmMs"));
             if(row.On("Incomplete"))text+="\n"+T("observerMissing");
             else if(row.Number("ObserverFrames")>0)text+="\n"+T("observeCost",Num(row,"ObserverFrames"),Num(row,"ObserverMeanNs",1000));
@@ -179,7 +216,9 @@ namespace Chaser
             return T("sessionDetails",Num(row,"Duration",1000),Num(row,"StartMs",1000),n("Frames"),
                 Num(row,"P99Us",1000),Num(row,"WorstUs",1000),n("PeakRam"),n("PeakCard"),n("Waits"),n("WorstWait"),
                 n("Pressure"),n("RenderW"),n("RenderH"),n("OutputW"),n("OutputH"),n("Cap"),n("MaxPrep"))
-                +"\n"+T("displayNA")+"\n"+T(row.On("Observer")?"observed":"fixed")+ModeReport(row)+Session.DeviceCodes(row)+
+                +(row.Number("MinFreeRam",-1)>=0 && row.Number("MinFreeCommit",-1)>=0 ?
+                     "\n"+T("minFree",Num(row,"MinFreeRam"),Num(row,"MinFreeCommit")):"")
+                +"\n"+T(row.On("FgRequested")?"fgDisplayNA":"displayNA")+"\n"+T(row.On("Observer")?"observed":"fixed")+ModeReport(row)+Session.DeviceCodes(row)+
                 (row.On("Unverified")?"\n"+T("notEvaluated"):"");
         }
         void ExportMetrics(IEnumerable<Bag> list)

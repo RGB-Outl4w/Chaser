@@ -130,7 +130,7 @@ namespace Chaser
             if(!focus.MoveFocus(new TraversalRequest(direction)))
                 focus.MoveFocus(new TraversalRequest((pressed&5)!=0?FocusNavigationDirection.Previous:FocusNavigationDirection.Next));
         }
-        bool Dialog(string heading,string message,string yes,FrameworkElement child=null,bool cancel=true)
+        bool Dialog(string heading,string message,string yes,FrameworkElement child=null,bool cancel=true,bool combinedScroll=false)
         {
 #if TESTS
             if (testRoute) { Console.WriteLine("Prompt: "+heading+"  "+message);return false; }
@@ -152,10 +152,12 @@ namespace Chaser
             ok.MinWidth=108;ok.IsDefault=child is TextBox || !cancel;
             actions.Children.Add(ok);
             var body=V(Text(heading,23,Ink,true,true).Gap(0,0,0,14));
-            var words=Scroll(Text(message,15,Muted,false,true).Gap(0,0,10));
-            words.MaxHeight=child==null?340:195;
+            var content=V(Text(message,15,Muted,false,true).Gap(0,0,10));
+            if(combinedScroll && child!=null)content.Children.Add(child.Gap(0,13,12));
+            var words=Scroll(content);
+            words.MaxHeight=combinedScroll?Math.Max(100,w.MaxHeight-182):child==null?340:195;
             body.Children.Add(words);
-            if(child!=null) body.Children.Add(child.Gap(0,16));
+            if(!combinedScroll && child!=null)body.Children.Add(child.Gap(0,16));
             body.Children.Add(actions.Gap(0,23));
             w.Content=Box(body,Surface,25,0,"#53607C");
             w.Loaded+=(s,e)=>{ if(child is TextBox box){box.Focus();box.SelectAll();}
