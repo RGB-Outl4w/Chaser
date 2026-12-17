@@ -174,6 +174,57 @@ fn release_refs(refs: Vec<usize>) {
     }
 }
 
+const RETAIN_SLOTS: usize = 32;
+
+/// Non-owning membership index. Pins move to Inner at each handover and
+/// cannot be released while the front is still open. Never evict a key:
+/// a collision or overflow must not acquire a second pin.
+#[derive(Default)]
+struct Retained {
+    slots: [usize; RETAIN_SLOTS],
+    overflow: Option<Box<crate::host::FastSet<usize>>>,
+    overflow_active: bool,
+}
+
+impl Retained {
+    #[inline]
+    fn insert(&mut self, addr: usize) -> bool {
+        debug_assert_ne!(addr, 0);
+        if self.overflow_active {
+            return self.overflow.as_mut().expect("active overflow set").insert(addr);
+        }
+        let start = addr >> 5;
+        for i in 0..RETAIN_SLOTS {
+            let slot = &mut self.slots[(start + i) & (RETAIN_SLOTS - 1)];
+            if *slot == addr {
+                return false;
+            }
+            if *slot == 0 {
+                *slot = addr;
+                return true;
+            }
+        }
+        let set = self.overflow.get_or_insert_with(|| Box::new(crate::host::FastSet::default()));
+        set.clear();
+        set.extend(self.slots);
+        set.insert(addr);
+        self.overflow_active = true;
+        true
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.slots = [0; RETAIN_SLOTS];
+        self.overflow_active = false;
+        if let Some(set) = &mut self.overflow {
+            set.clear();
+            if set.capacity() > 512 {
+                self.overflow = None;
+            }
+        }
+    }
+}
+
 /// What a title list keeps: the recording being written and its words not
 /// handed over yet.
 #[derive(Default)]
@@ -188,9 +239,7 @@ pub(super) struct Front {
     /// by `words` that have been `AddRef`d on the title thread and will move
     /// into [`Recording`]'s `inner.refs` at [`Self::hand_over`].
     refs: Vec<usize>,
-    /// Last object retained for this recording (avoids redundant atomics on
-    /// repeated binds of the same PSO/heap).
-    last_ref: usize,
+    retained: Retained,
     closed: bool,
     submitted: bool,
     /// Blocks [`allocate_upload`] handed out while nothing was recorded (the
@@ -214,13 +263,12 @@ impl Front {
             return;
         }
         let addr = ptr as usize;
-        if addr == self.last_ref {
+        if !self.retained.insert(addr) {
             return;
         }
         // SAFETY: title is actively passing this COM pointer into a list call.
         unsafe { com_add_ref(ptr) };
         self.refs.push(addr);
-        self.last_ref = addr;
     }
 
     /// Lets go of the recording there is: one never submitted is not run
@@ -240,7 +288,7 @@ impl Front {
             }
         }
         self.words.clear();
-        self.last_ref = 0;
+        self.retained.clear();
         let refs = std::mem::take(&mut self.refs);
         if !refs.is_empty() {
             release_refs(refs);
@@ -2683,6 +2731,20 @@ mod upload_tests {
     }
 
     #[test]
+    fn retain_set_survives_collisions_overflow_and_reset() {
+        let mut set = super::Retained::default();
+        for count in [1, 32, 33, 64, 800, 33] {
+            for i in 1..=count {
+                assert!(set.insert(i * 4096));
+            }
+            for i in (1..=count).rev() {
+                assert!(!set.insert(i * 4096));
+            }
+            set.clear();
+        }
+    }
+
+    #[test]
     fn deferred_recording_pins_com_objects_until_drop() {
         use std::sync::atomic::{AtomicBool, Ordering};
         #[repr(C)]
@@ -2725,12 +2787,24 @@ mod upload_tests {
         super::set_pipeline(this, dummy);
         assert_eq!(list.thin.refs.len(), 1);
 
+        // Interleaving another COM object cannot acquire a second pin.
+        let other_dropped = AtomicBool::new(false);
+        let other = Box::into_raw(Box::new(Dummy {
+            object: Object::new(&DUMMY_TABLE), dropped: &other_dropped,
+        })).cast_const().cast::<Object>();
+        object::add_ref(other);
+        list.thin.retain(other);
+        list.thin.retain(dummy);
+        assert_eq!(list.thin.refs.len(), 2);
+        assert_eq!(dummy_release(other), 1);
+
         // Simulate title releasing its own reference while the deferred recording is still live!
         assert_eq!(dummy_release(dummy), 1);
         assert!(!dropped.load(Ordering::SeqCst), "recording must keep COM object alive");
 
         // Leaving/dropping the recording must release the pinned ref and free `Dummy`.
         list.thin.leave();
+        assert!(other_dropped.load(Ordering::SeqCst));
         assert!(dropped.load(Ordering::SeqCst), "pinned COM object must be released when recording ends");
     }
 }
