@@ -206,8 +206,29 @@ fn read_frame_into_inner(
     }
     out.reserve(bits.div_ceil(8));
     cursor.pos = start;
-    for _ in 0..bits / 8 {
-        out.push(cursor.bits(8)? as u8);
+    let mut bytes = bits / 8;
+    while bytes != 0 {
+        // Leave header/stream skips and split bytes to the bit cursor. Limit
+        // wide loads to the current payload, even for a truncated packet.
+        let offset = cursor.pos % PACKET_BITS;
+        let at = cursor.pos / 8;
+        let available = (PACKET_BYTES - offset / 8).min(data.len().saturating_sub(at));
+        let shift = cursor.pos & 7;
+        if offset != 0 && shift == 0 && available != 0 {
+            let n = bytes.min(available);
+            out.extend_from_slice(&data[at..at + n]);
+            cursor.pos += n * 8;
+            bytes -= n;
+        } else if offset != 0 && bytes >= 8 && available >= 9 {
+            let word = u64::from_be_bytes(data[at..at + 8].try_into().unwrap());
+            let extra = u64::from(data[at + 8]) >> (8 - shift);
+            out.extend_from_slice(&((word << shift) | extra).to_be_bytes());
+            cursor.pos += 64;
+            bytes -= 8;
+        } else {
+            out.push(cursor.bits(8)? as u8);
+            bytes -= 1;
+        }
     }
     let tail = (bits % 8) as u32;
     if tail != 0 {
@@ -320,26 +341,83 @@ fn next_frame_indexed(
 
 struct Bits<'a> {
     data: &'a [u8],
-    pos: usize,
+    // The input is virtually zero-padded past EOF. Counting those bytes too
+    // keeps consumed() exact even for repeated reads beyond a truncated frame.
+    byte_pos: usize,
+    cache: u64,
+    avail: u32,
+    // Logical frame limit, independent of the bytes visible to peek32().
     end: usize,
 }
 
-impl Bits<'_> {
-    fn peek32(&self) -> u32 {
-        let mut v = 0u64;
-        let byte = self.pos / 8;
-        for i in 0..5 {
-            v = v << 8 | *self.data.get(byte + i).unwrap_or(&0) as u64;
+impl<'a> Bits<'a> {
+    fn new(data: &'a [u8], end: usize) -> Self {
+        Self {
+            data,
+            byte_pos: 0,
+            cache: 0,
+            avail: 0,
+            end,
         }
-        (v << (24 + self.pos % 8) >> 32) as u32
     }
 
+    #[inline(always)]
+    fn refill(&mut self) {
+        debug_assert!(self.avail <= 32);
+        let word = match self.data.get(self.byte_pos..self.byte_pos + 4) {
+            Some(bytes) => u32::from_be_bytes(bytes.try_into().unwrap()),
+            None => self.tail(),
+        };
+        // Unread bits occupy the high end, with zeros below them.
+        self.cache |= u64::from(word) << (32 - self.avail);
+        self.byte_pos += 4;
+        self.avail += 32;
+    }
+
+    #[cold]
+    fn tail(&self) -> u32 {
+        let bytes = self.data.get(self.byte_pos..).unwrap_or_default();
+        let mut word = [0; 4];
+        word[..bytes.len()].copy_from_slice(bytes);
+        u32::from_be_bytes(word)
+    }
+
+    #[inline(always)]
+    fn peek32(&mut self) -> u32 {
+        if self.avail < 32 {
+            self.refill();
+        }
+        (self.cache >> 32) as u32
+    }
+
+    #[inline(always)]
+    fn consume(&mut self, n: u32) {
+        debug_assert!(n <= 32 && n <= self.avail);
+        self.cache <<= n;
+        self.avail -= n;
+    }
+
+    fn skip(&mut self, n: usize) {
+        let pos = self.consumed() + n;
+        self.byte_pos = pos / 8;
+        self.cache = 0;
+        self.avail = 0;
+        if pos % 8 != 0 {
+            self.refill();
+            self.consume((pos % 8) as u32);
+        }
+    }
+
+    #[inline(always)]
     fn read(&mut self, n: u32) -> u32 {
         if n == 0 {
             return 0;
         }
-        let v = self.peek32() >> (32 - n);
-        self.pos += n as usize;
+        if self.avail < n {
+            self.refill();
+        }
+        let v = (self.cache >> (64 - n)) as u32;
+        self.consume(n);
         v
     }
 
@@ -352,11 +430,11 @@ impl Bits<'_> {
     }
 
     fn consumed(&self) -> usize {
-        self.pos
+        self.byte_pos * 8 - self.avail as usize
     }
 
     fn overread(&self) -> bool {
-        self.pos > self.end
+        self.consumed() > self.end
     }
 }
 
@@ -450,7 +528,7 @@ impl Vlc {
             let idx = ((v << VLC_PRIMARY_BITS) >> (32 - sub_bits)) as usize;
             e = self.sub[base + idx];
         }
-        bits.pos += (e >> 24) as usize;
+        bits.consume(e >> 24);
         (e & 0x00ff_ffff) as i32 - VLC_SYM_BIAS
     }
 }
@@ -924,11 +1002,7 @@ impl Decoder {
     /// Decodes one frame (`frame.data`, `frame.bits`) and appends
     /// `FRAME_SAMPLES` interleaved samples per channel to `out`.
     pub fn decode(&mut self, data: &[u8], bits: usize, out: &mut Vec<i16>) -> Result<(), Error> {
-        let mut b = Bits {
-            data,
-            pos: 0,
-            end: bits,
-        };
+        let mut b = Bits::new(data, bits);
         let len = b.read(LENGTH_BITS) as usize;
         let result = self.frame(&mut b, len);
         if result.is_err() {
@@ -1280,7 +1354,7 @@ impl Decoder {
                 let len = b.read(4);
                 fill = b.read(len) as usize + 1;
             }
-            b.pos += fill;
+            b.skip(fill);
         }
         if b.bit() {
             return Err(Error("reserved bit"));
@@ -1312,19 +1386,19 @@ impl Decoder {
             }
             // Quantisation step (16-bit samples: 90 * 16 >> 4).
             let mut quant_step = 90;
-            let mut step = b.signed(6);
+            let step = b.signed(6);
             quant_step += step;
             if step == -32 || step == 31 {
                 let negative = step == -32;
                 let mut quant = 0;
-                while b.pos + 5 < b.end {
-                    step = b.read(5) as i32;
-                    if step != 31 {
+                while b.consumed() + 5 <= b.end {
+                    let ext = b.read(5) as i32;
+                    quant += ext;
+                    if ext != 31 {
                         break;
                     }
-                    quant += 31;
                 }
-                quant_step += if negative { -(quant + step) } else { quant + step };
+                quant_step += if negative { -quant } else { quant };
             }
             if self.channels_for_cur_subframe == 1 {
                 self.ch[self.channel_indexes[0]].quant_step = quant_step;
@@ -1347,7 +1421,7 @@ impl Decoder {
 
         for i in 0..self.channels_for_cur_subframe {
             let c = self.channel_indexes[i];
-            if self.ch[c].transmit_coefs && b.pos < b.end {
+            if self.ch[c].transmit_coefs && b.consumed() < b.end {
                 self.coefficients(b, c)?;
             } else {
                 self.ch[c].coeffs[..subframe_len].fill(0.0);
@@ -1467,6 +1541,221 @@ fn to_i16(v: f32) -> i16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pack_bits(fields: &[(u32, u32)]) -> (Vec<u8>, usize) {
+        let mut out = Vec::new();
+        let mut cur = 0u8;
+        let mut used = 0u32;
+        let mut total = 0usize;
+        for &(val, count) in fields {
+            for shift in (0..count).rev() {
+                cur = (cur << 1) | (((val >> shift) & 1) as u8);
+                used += 1;
+                total += 1;
+                if used == 8 {
+                    out.push(cur);
+                    cur = 0;
+                    used = 0;
+                }
+            }
+        }
+        if used > 0 {
+            out.push(cur << (8 - used));
+        }
+        (out, total)
+    }
+
+    fn subframe_quant_step(quant_fields: &[(u32, u32)]) -> i32 {
+        let mut dec = Decoder::new(1, 48_000);
+        dec.ch[0].num_subframes = 1;
+        dec.ch[0].subframe_len[0] = FRAME_SAMPLES;
+        // Subframe header for 1 channel: fill=0, reserved=0, transmit_coefs=1,
+        // transmit_num_vec_coeffs=0, followed by the 6-bit step and any extensions.
+        let mut fields = vec![(0, 1), (0, 1), (1, 1), (0, 1)];
+        fields.extend_from_slice(quant_fields);
+        let (data, end) = pack_bits(&fields);
+        let mut b = Bits::new(&data, end);
+        let _ = dec.subframe(&mut b);
+        dec.ch[0].quant_step
+    }
+
+    #[test]
+    fn quant_step_extension_handles_exact_and_short_bit_boundaries() {
+        // Exact 5-bit boundary (b.consumed() + 5 == b.end): step=-32 (0b100000), ext=1.
+        assert_eq!(subframe_quant_step(&[(0b10_0000, 6), (1, 5)]), 90 - 32 - 1);
+        // Zero bits remaining for extension: must not reuse initial 6-bit step.
+        assert_eq!(subframe_quant_step(&[(0b10_0000, 6)]), 90 - 32);
+        assert_eq!(subframe_quant_step(&[(0b01_1111, 6)]), 90 + 31);
+        // Loop terminates after reading 31 with < 5 bits left: must not double-count 31.
+        assert_eq!(
+            subframe_quant_step(&[(0b01_1111, 6), (31, 5)]),
+            90 + 31 + 31
+        );
+        assert_eq!(
+            subframe_quant_step(&[(0b10_0000, 6), (31, 5), (0, 4)]),
+            90 - 32 - 31
+        );
+        // Multi-chunk extension with extra bits remaining.
+        assert_eq!(
+            subframe_quant_step(&[(0b10_0000, 6), (31, 5), (5, 5), (0, 8)]),
+            90 - 32 - 31 - 5
+        );
+        assert_eq!(
+            subframe_quant_step(&[(0b01_1111, 6), (31, 5), (5, 5), (0, 8)]),
+            90 + 31 + 31 + 5
+        );
+    }
+
+    #[test]
+    fn truncated_quant_extension_still_fails_full_decode_and_keeps_timing() {
+        // Fixed tile, no gain or trim. The last complete group requests
+        // another five bits, but only four remain and there are no coefficients.
+        let bits = LENGTH_BITS + 11 + 4 + 6 + 5 + 4;
+        let (data, end) = pack_bits(&[
+            (bits, LENGTH_BITS), (1, 1), (0, 10), (0b0010, 4), (31, 6), (31, 5), (15, 4),
+        ]);
+        let mut dec = Decoder::new(1, 48_000);
+        let mut out = Vec::new();
+        assert!(dec.decode(&data, end, &mut out).is_err());
+        assert_eq!(dec.ch[0].quant_step, 152);
+        assert_eq!(out, vec![0; FRAME_SAMPLES]);
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, n: u64) -> usize {
+            (self.next() % n) as usize
+        }
+    }
+
+    fn reference_peek(data: &[u8], pos: usize) -> u32 {
+        let mut v = 0u64;
+        for i in 0..5 {
+            v = v << 8 | u64::from(*data.get(pos / 8 + i).unwrap_or(&0));
+        }
+        (v << (24 + pos % 8) >> 32) as u32
+    }
+
+    #[test]
+    fn reservoir_matches_byte_reader_at_every_offset_width_and_tail() {
+        let mut rng = Rng(0xb02e_fe43);
+        for len in 0..=32 {
+            let data: Vec<_> = (0..len).map(|_| rng.next() as u8).collect();
+            for pos in 0..=len * 8 + 33 {
+                let v = reference_peek(&data, pos);
+                for n in 0..=32 {
+                    let end = (len * 8).saturating_sub(n % 8);
+                    let mut b = Bits::new(&data, end);
+                    b.skip(pos);
+                    assert_eq!(b.peek32(), v);
+                    assert_eq!(b.consumed(), pos);
+                    let expected = (u64::from(v) >> (32 - n)) as u32;
+                    assert_eq!(b.read(n as u32), expected);
+                    assert_eq!(b.peek32(), reference_peek(&data, pos + n));
+                    assert_eq!(b.consumed(), pos + n);
+                    assert_eq!(b.overread(), pos + n > end);
+                    if n != 0 {
+                        let mut signed = Bits::new(&data, end);
+                        signed.skip(pos);
+                        assert_eq!(signed.signed(n as u32), (v as i32) >> (32 - n));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reservoir_mixed_reads_skips_and_vlc_match_reference_through_eof() {
+        let mut rng = Rng(0x10fc_374b);
+        for len in 0..256 {
+            let data: Vec<_> = (0..len).map(|_| rng.next() as u8).collect();
+            let end = rng.below(len * 8 + 9);
+            let mut b = Bits::new(&data, end);
+            let mut pos = 0;
+            while pos < len as usize * 8 + 96 {
+                let v = reference_peek(&data, pos);
+                match rng.below(5) {
+                    0 => {
+                        assert_eq!(b.bit(), v >> 31 != 0);
+                        pos += 1;
+                    }
+                    1 => {
+                        let n = rng.below(98);
+                        b.skip(n);
+                        pos += n;
+                    }
+                    2 => {
+                        // Canonical code ranges in table order, independent
+                        // of the primary and secondary lookup tables.
+                        let mut limit = 0u64;
+                        let &(symbol, width) = SCALE
+                            .iter()
+                            .find(|&&(_, width)| {
+                                limit += 1u64 << (32 - width);
+                                u64::from(v) < limit
+                            })
+                            .unwrap();
+                        assert_eq!(codes().scale.read(&mut b), i32::from(symbol) - 60);
+                        pos += usize::from(width);
+                    }
+                    3 => {
+                        let n = 1 + rng.below(32);
+                        assert_eq!(b.signed(n as u32), (v as i32) >> (32 - n));
+                        pos += n;
+                    }
+                    _ => {
+                        let n = rng.below(33);
+                        assert_eq!(b.read(n as u32), (u64::from(v) >> (32 - n)) as u32);
+                        pos += n;
+                    }
+                }
+                assert_eq!(b.consumed(), pos);
+                assert_eq!(b.overread(), pos > end);
+            }
+        }
+    }
+
+    #[test]
+    fn wide_frame_copy_preserves_truncated_packet_prefixes() {
+        for shift in 0..8 {
+            let mut data = [0xadu8; PACKET_BYTES + 48];
+            data[..4].copy_from_slice(&(1u32 << 26).to_be_bytes());
+            let start = PACKET_BITS - 128 + shift;
+            let bits = 333usize;
+            let word = ((bits as u32) << (32 - LENGTH_BITS - shift as u32)).to_be_bytes();
+            data[start / 8..start / 8 + 4].copy_from_slice(&word);
+            for len in PACKET_BYTES - 16..=data.len() {
+                let data = &data[..len];
+                let mut cursor = Cursor { data, pos: start };
+                let mut expected = Vec::new();
+                let has_length = cursor.bits(LENGTH_BITS).is_some();
+                cursor.pos = start;
+                let complete = has_length
+                    && (0..bits).step_by(8).all(|at| {
+                        let n = (bits - at).min(8) as u32;
+                        let Some(v) = cursor.bits(n) else {
+                            return false;
+                        };
+                        expected.push((v << (8 - n)) as u8);
+                        true
+                    });
+                let mut actual = Vec::new();
+                assert_eq!(
+                    read_frame_into(data, start, &mut actual).is_some(),
+                    complete
+                );
+                assert_eq!(actual, expected, "shift={shift} len={len}");
+            }
+        }
+    }
 
     #[test]
     fn frame_scratch_crosses_a_skipped_packet_and_reuses_capacity() {

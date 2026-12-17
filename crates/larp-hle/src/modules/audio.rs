@@ -872,6 +872,24 @@ fn advance_block(block: u32, count: u32, size: u32) -> u32 {
     (block + count % size) % size
 }
 
+fn copy_pcm_block(pcm: &mut VecDeque<i16>, out: &mut [u8]) -> i16 {
+    debug_assert_eq!(out.len(), BLOCK_BYTES);
+    let count = pcm.len().min(SAMPLES_PER_BLOCK);
+    let (a, b) = pcm.as_slices();
+    let first = a.len().min(count);
+    let mut peak = 0;
+    let (left, right) = out.split_at_mut(first * 2);
+    for (dst, samples) in [(left, &a[..first]), (right, &b[..count - first])] {
+        for (pair, sample) in dst.as_chunks_mut::<2>().0.iter_mut().zip(samples) {
+            peak = peak.max(sample.saturating_abs());
+            pair.copy_from_slice(&sample.to_le_bytes());
+        }
+    }
+    out[2 * count..].fill(0);
+    pcm.drain(..count);
+    peak
+}
+
 /// Copies a block from decoded PCM, or pads the tail only after input ends.
 /// The caller holds the voice lock.
 fn fill_block(context: Context, voice: &mut Voice) -> Option<u32> {
@@ -886,11 +904,7 @@ fn fill_block(context: Context, voice: &mut Voice) -> Option<u32> {
     let write = context.field(0, 27, 5) % size;
     let address = context.get(7).checked_add(write * BLOCK_BYTES as u32)?;
     let out = heap_bytes(address, BLOCK_BYTES)?;
-    for pair in out.as_chunks_mut::<2>().0 {
-        let sample = voice.pcm.pop_front().unwrap_or(0);
-        voice.trace.peak = voice.trace.peak.max(sample.saturating_abs());
-        pair.copy_from_slice(&sample.to_le_bytes());
-    }
+    voice.trace.peak = voice.trace.peak.max(copy_pcm_block(&mut voice.pcm, out));
     voice.trace.produced += SAMPLES_PER_BLOCK / context.channels();
     Some(advance_block(write, 1, size))
 }
@@ -1339,6 +1353,25 @@ pub(crate) fn module() -> HleModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrapped_pcm_keeps_peak_tail_and_padding() {
+        let mut pcm = VecDeque::with_capacity(SAMPLES_PER_BLOCK + 5);
+        pcm.extend(0..pcm.capacity() as i16);
+        pcm.drain(..85);
+        pcm.extend([i16::MIN, -45]);
+        pcm.extend(0..80);
+        assert!(!pcm.as_slices().1.is_empty());
+        let mut reference = pcm.clone();
+        for _ in 0..3 {
+            let mut out = [0xff; BLOCK_BYTES];
+            let peak = copy_pcm_block(&mut pcm, &mut out);
+            let block = [(); SAMPLES_PER_BLOCK].map(|_| reference.pop_front().unwrap_or(0));
+            assert_eq!(peak, block.map(i16::saturating_abs).into_iter().max().unwrap());
+            assert_eq!(out.as_chunks::<2>().0, block.map(i16::to_le_bytes));
+            assert_eq!(pcm, reference);
+        }
+    }
 
     #[test]
     fn voice_buffers_reused_after_disable() {

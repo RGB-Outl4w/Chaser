@@ -59,7 +59,12 @@ impl Shard {
 
     // Second chance for frequently zoomed assets. A scan of unrelated world
     // data should evict cold entries first. One order entry per live key.
+    #[cfg(test)]
     fn insert(&mut self, key: Key, value: Arc<Vec<u8>>, budget: usize, reuse: bool) {
+        self.insert_retiring(key, value, budget, reuse, &mut Vec::new());
+    }
+
+    fn insert_retiring(&mut self, key: Key, value: Arc<Vec<u8>>, budget: usize, reuse: bool, retired: &mut Vec<Arc<Vec<u8>>>) {
         let cost = value.capacity();
         if cost > budget || self.data.contains_key(&key) {
             return;
@@ -76,10 +81,14 @@ impl Shard {
             }
             if let Some((old, _)) = self.data.remove(&old) {
                 self.used -= old.capacity();
-                if reuse && old.capacity() <= MAX_SPARE && let Some(buf) = Arc::into_inner(old) {
-                    // A worker still copying this block holds a strong reference.
-                    // Only the last owner can reclaim its backing storage.
-                    self.spare = Some(buf);
+                if reuse && old.capacity() <= MAX_SPARE && Arc::strong_count(&old) == 1 {
+                    // Once removed, the only other owners can be readers.
+                    if let Ok(buf) = Arc::try_unwrap(old) {
+                        self.spare = Some(buf);
+                    }
+                } else if retired.len() < retired.capacity() {
+                    // An allocation failure falls back to dropping here.
+                    retired.push(old);
                 }
             }
         }
@@ -87,6 +96,24 @@ impl Shard {
         self.used += cost;
         self.data.insert(key, (value, false));
     }
+}
+
+thread_local! {
+    static RETIRED: std::cell::RefCell<Vec<Arc<Vec<u8>>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn reserve_output(
+    data: &mut Vec<u8>,
+    size: usize,
+    mut reserve: impl FnMut(&mut Vec<u8>, usize) -> Result<(), std::collections::TryReserveError>,
+    release: impl FnOnce(),
+) -> Result<(), HRESULT> {
+    let extra = size.saturating_sub(data.len());
+    if reserve(data, extra).is_err() {
+        release();
+        reserve(data, extra).map_err(|_| super::E_OUTOFMEMORY)?;
+    }
+    Ok(())
 }
 
 fn budget_mb(ram: Option<u64>) -> usize {
@@ -229,21 +256,21 @@ fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Arc<Vec<u8
         // A successful inflate replaces every byte of its returned prefix.
         // Resize outside the lock and expose only that prefix, even on a
         // short decode. On failure the entire buffer is discarded.
-        let mut data = if let Some(mut buf) = spare {
-            buf.resize(size as usize, 0);
-            buf
-        } else {
-            vec![0; size as usize]
-        };
+        let mut data = spare.unwrap_or_default();
+        reserve_output(&mut data, size as usize, Vec::try_reserve_exact, release_decoded)
+            .map_err(|hr| super::fail(request, hr, "allocating zlib output"))?;
+        data.resize(size as usize, 0);
         let n = super::inflate(&compressed, &mut data)
             .map_err(|hr| super::fail(request, hr, "zlib"))?;
         data.truncate(n);
 
         let decoded = Arc::new(data);
-        bucket
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(key, decoded.clone(), limit, reuse);
+        RETIRED.with_borrow_mut(|retired| {
+            let _ = retired.try_reserve_exact(MAX_ENTRIES);
+            bucket.lock().unwrap_or_else(|e| e.into_inner())
+                .insert_retiring(key, decoded.clone(), limit, reuse, retired);
+            retired.clear();
+        });
         Ok(decoded)
     })())
 }
@@ -261,6 +288,33 @@ mod tests {
             size: 8,
         }
     }
+    #[test]
+    fn eviction_releases_buffers_after_unlock_and_retry_is_bounded() {
+        let bucket = Mutex::new(Shard::default());
+        let data = Arc::new(vec![1; 8]);
+        let weak = Arc::downgrade(&data);
+        let mut retired = Vec::with_capacity(2);
+        {
+            let mut shard = bucket.lock().unwrap();
+            shard.insert(key(1), data, 8, false);
+            shard.insert_retiring(key(2), Arc::new(vec![2; 8]), 8, false, &mut retired);
+            assert!(weak.upgrade().is_some());
+        }
+        retired.clear();
+        assert!(weak.upgrade().is_none());
+
+        for fail in [false, true] {
+            let mut tries = 0;
+            let mut releases = 0;
+            let result = reserve_output(&mut Vec::new(), 8, |buf, n| {
+                tries += 1;
+                buf.try_reserve_exact(if tries == 1 || fail { usize::MAX } else { n })
+            }, || releases += 1);
+            assert_eq!(result.is_err(), fail);
+            assert_eq!((tries, releases), (2, 1));
+        }
+    }
+
     #[test]
     fn pressure_release_leaves_readers_alive_and_resets_the_clock() {
         let mut shard = Shard::default();
