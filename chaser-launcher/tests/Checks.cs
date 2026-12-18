@@ -223,6 +223,12 @@ namespace Chaser
             h.Parse("gpu|9|4098|5710|512000000|18000000000|1|1|11|102|0|Radeon");h.Parse("output|9|DISPLAY2|0");
             var g=h.Render("auto");var igpu=h.Owner("DISPLAY2");
             Check(g.Id=="17" && igpu.Id=="9" && h.Problem(igpu,p)=="noDlss","hybrid rendering and display identity");
+            Check(g.MeshShaders==null && igpu.MeshShaders==null,"legacy hardware rows leave mesh support unknown");
+            h.Parse("mesh|9|invalid");h.Parse("mesh|12|0");
+            Check(g.MeshShaders==null && igpu.MeshShaders==null,"ignore malformed or unrelated mesh reports");
+            h.Parse("mesh|9|0");h.Parse("mesh|17|1");
+            Check(g.MeshShaders==true && igpu.MeshShaders==false && igpu.Supported,
+                "mesh support belongs to the render adapter independently of enhanced barriers");
             Check(Hardware.Estimate(g,p)==6345 && Hardware.Estimate(igpu,p)<0 && Hardware.Estimate(null,p)<0,"fit handles UMA and unknown");
             Check(!Profiles.Trim(p).Same(p) && Hardware.Estimate(g,Profiles.Trim(p))<Hardware.Estimate(g,p),"preview only");
             g.Budget=6345*M;Check(Hardware.BudgetMiB(g,p)==Hardware.Estimate(g,p),"VRAM boundary");

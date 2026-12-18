@@ -134,7 +134,8 @@ namespace Chaser
             if(Gpu==null)return T("gpuUnknown");
             string mem=Gpu.Uma==1?T("shared"):Gpu.Uma==0?Space.Size(Gpu.Vram)+" VRAM":T("unknown");
             return Gpu.Name+"   ·   "+mem+"   ·   "+T("driver")+" "+Gpu.Driver+"\n"+
-                T("support",Gpu.Supported?T("yes"):T("no"),(Gpu.Shader/16)+"."+(Gpu.Shader%16),(Gpu.Dxr/10)+"."+(Gpu.Dxr%10));
+                T("support",Gpu.Supported?T("yes"):T("no"),(Gpu.Shader/16)+"."+(Gpu.Shader%16),(Gpu.Dxr/10)+"."+(Gpu.Dxr%10),
+                    Gpu.MeshShaders.HasValue?T(Gpu.MeshShaders.Value?"yes":"no"):T("unknown"));
         }
         FrameworkElement SpaceView()
         {

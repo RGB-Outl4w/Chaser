@@ -19,6 +19,7 @@ namespace Chaser
         public int Vendor, Device, Uma, Dxr, Shader;
         public long Vram, Budget;
         public bool Default, Supported;
+        public bool? MeshShaders;
         public bool Rtx => Vendor==0x10de && Name.IndexOf("RTX",StringComparison.OrdinalIgnoreCase)>=0;
         public override string ToString() => Name;
     }
@@ -81,6 +82,11 @@ namespace Chaser
                     Default=v[10]=="1",Name=v[11],Driver="—"
                 };
                 Adapters.Add(gpu);
+            }
+            if (v.Length==3 && v[0]=="mesh" && (v[2]=="0" || v[2]=="1"))
+            {
+                var gpu=Adapters.FirstOrDefault(g=>g.Id==v[1]);
+                if(gpu!=null)gpu.MeshShaders=v[2]=="1";
             }
             if (v.Length==4 && v[0]=="output")
             {

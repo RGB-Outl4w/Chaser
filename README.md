@@ -49,7 +49,7 @@ Supply your own complete, lawfully obtained installation and compatible external
 | --- | --- |
 | Windows | Windows 10 or 11 x64, .NET Framework 4.8 or newer and the Visual C++ v14 x64 runtime |
 | CPU | AVX2 support. The reference machine uses an eight-core Ryzen 7 7800X3D |
-| Graphics | Current Direct3D 12 drivers and Shader Model 6.6. The tested presets use GeForce RTX hardware ray tracing and DLSS |
+| Graphics | Current Direct3D 12 drivers, enhanced barriers and Shader Model 6.6. Check mesh shader support under **Settings → Hardware**. Some objects may be missing without it. The tested presets use GeForce RTX hardware ray tracing and DLSS |
 | Memory | Reference system with 32 GiB RAM and an 8 GiB RTX 5060. Leave room for Windows commit and other applications |
 | Storage | About 235 MiB extracted with the bundled graphics components. Keep 16 GiB free for a new instance, excluding the game and any developer tools |
 

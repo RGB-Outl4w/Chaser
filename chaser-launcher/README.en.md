@@ -16,6 +16,8 @@ Use Windows 10/11 x64 with an AVX2 CPU, current D3D12 drivers, Shader Model 6.6,
 
 The tested PC has a Ryzen 7 7800X3D and an RTX 5060 with 8 GiB. The presets use GeForce RTX, DLSS and hardware ray tracing. Pick the discrete adapter in **Advanced** if necessary. Settings lists the rendering device and the GPU driving the primary display separately. For other hardware review the compatibility messages before launching. The game upscaler, Reflex off and RT off are available as custom options where supported. Other GPUs have not been qualified for these presets.
 
+Check **Settings → Hardware → Rendering device** for mesh shader support. Some objects may be missing on a GPU without this feature, even if it supports Shader Model 6.6. You can still try that GPU or choose another one.
+
 ### External shader files
 
 Chaser includes no game files or replacement shader payloads. If a valid pack is already selected, keep it in place. You can play offline after setup.
@@ -70,6 +72,8 @@ If the selected profile is missing or damaged, Chaser offers to create a copy of
 
 For an upgrade, close both programs and copy the **contents** of the new player folder over the old one. Keep `User`, `Storage` and any external folders. If Chaser reports unexpected engine files, rename only `Engine` to a backup and extract the complete player ZIP again. For a genuinely incompatible cache, **Start a new cache** keeps the old folder on disk and starts a separate cache. Leave room for both. Never ship a used installation, personal logs, game content or saves. The separate source ZIP is for developers.
 
+Keep your cache when upgrading from 1.0.3. Chaser reuses compatible NVIDIA translations and driver data. A change to Radeon shader translation means those shaders need to be prepared again. The first launch can take longer.
+
 ## NVIDIA stability and optional experiments
 
 On NVIDIA, the launcher checks the driver profile for `ChaserHost.exe`. If the larger shader heap is missing, the launcher offers **Apply stability fix**. You can decline and return to **Settings → NVIDIA stability**. Windows may ask for administrator approval for the profile command. Chaser reads the result back. A missing or unverifiable setting does not block Play.
@@ -106,5 +110,7 @@ Choose **Check or set up → Use included files**. The Windows ZIP includes all 
 At launch, unavailable generation can be skipped explicitly. If FSR upscaling itself is missing, install FidelityFX or change Upscaler. **Performance** reports SDK signals separately from native intervals. A loaded plugin or a submitted frame cannot establish displayed cadence or latency. To return to the reference profile, disable generation and use DLSS. Hold Shift when opening Chaser to bypass direct launch.
 
 ### Troubleshooting a crash
+
+If the GPU disconnects during shutdown, **Exit** can be zero. **Present** shows the error from displaying the frame. **GetDeviceRemovedReason** shows the driver’s reason when available.
 
 Open **Details** at recovery or **Performance → Troubleshoot** on a failed session. Check the last stage, process exit, DirectX removal reason if reported, and memory samples. **Copy diagnostic report** copies fixed labels and numeric fields including adapter type and driver information where available. Review it before sharing. Nothing is uploaded. You can preview a retry without generation or restore a working profile. Sessions using Frame Generation, FSR upscaling, Pipeline assist, a GPU experiment, occlusion query reuse or AVX2 reverb leave that backup intact.

@@ -60,7 +60,7 @@ pub fn hardware() -> Result<()> {
             }
             let id = luid(d.AdapterLuid);
             let default = u8::from(primary == Some(id));
-            let (mut ready, mut uma, mut dxr, mut sm) = (0, -1, 0, 0);
+            let (mut ready, mut uma, mut dxr, mut sm, mut mesh) = (0, -1, 0, 0, false);
             let mut device: Option<ID3D12Device> = None;
             if D3D12CreateDevice(&a, D3D_FEATURE_LEVEL_12_0, &mut device).is_ok()
                 && let Some(dev) = device
@@ -87,19 +87,7 @@ pub fn hardware() -> Result<()> {
                 {
                     dxr = rt.RaytracingTier.0;
                 }
-                let mut model = D3D12_FEATURE_DATA_SHADER_MODEL {
-                    HighestShaderModel: D3D_SHADER_MODEL_6_6,
-                };
-                if dev
-                    .CheckFeatureSupport(
-                        D3D12_FEATURE_SHADER_MODEL,
-                        (&raw mut model).cast(),
-                        size_of_val(&model) as u32,
-                    )
-                    .is_ok()
-                {
-                    sm = model.HighestShaderModel.0;
-                }
+                (sm, mesh) = crate::host::shader_support(&dev);
                 let mut caps = D3D12_FEATURE_DATA_D3D12_OPTIONS12::default();
                 ready = i32::from(
                     dev.CheckFeatureSupport(
@@ -124,6 +112,8 @@ pub fn hardware() -> Result<()> {
                 local.Budget,
                 label(&d.Description)
             );
+            // Optional extension. The original GPU record retains its layout.
+            println!("mesh|{id}|{}", u8::from(mesh));
             for n in 0.. {
                 let Ok(out) = a.EnumOutputs(n) else { break };
                 let Ok(desc) = out.GetDesc() else { continue };

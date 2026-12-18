@@ -59,6 +59,14 @@ namespace Chaser
             foreach(string code in new[]{"en","ru"})
             {
                 lang.Load(code);BuildShell();
+                var previousMesh=Gpu.MeshShaders;
+                Gpu.MeshShaders=false;
+                Checks.Check(RenderInfo().Contains(T("no")) && HardwareNotice(draft)==T("meshWarning") &&
+                    T("meshWarning")!="meshWarning",code+" missing mesh support replaces the generic warning");
+                Gpu.MeshShaders=true;
+                Checks.Check(!RenderInfo().Contains("{3}") && HardwareNotice(draft)!=T("meshWarning"),
+                    code+" supported hardware keeps the usual prompt");
+                Gpu.MeshShaders=previousMesh;
                 var row=new Bag { ["ReflexMode"]="4", ["HdrMode"]="2", ["Fallback"]="1", ["WarmMs"]="3840",
                     ["ObserverFrames"]="120", ["ObserverMeanNs"]="4521", ["Observer"]="1" };
                 string diagnostic=Details(row);
@@ -123,6 +131,7 @@ namespace Chaser
                         Shot(code+"-fg-"+width);
                         var crash=new Session{FgAttempt=true,Device=true,RenderId="17",Stage="playing"};
                         crash.Sample(16600,5200*Space.MiB,13000*Space.MiB);
+                        crash.Observe(" WARN swap chain: Present did not plainly succeed (said once per result) result=0x887a0005");
                         crash.Observe(" ERROR device removed; device removed: test (0x887A0006)");
                         var report=crash.Finish(unchecked((int)0x887A0005),draft,"17",Gpu,"nvMissing");
                         bool displayed=false;
@@ -133,7 +142,8 @@ namespace Chaser
                                 var more=Descendants<Expander>(dialog).Single();
                                 more.IsExpanded=true;dialog.UpdateLayout();
                                 displayed=Descendants<Button>(dialog).Any(b=>AutomationProperties.GetName(b)==T("copyReport")) &&
-                                    RecoveryText(report).Contains("DXGI_ERROR_DEVICE_HUNG") && !RecoveryText(report).Contains("{0}");
+                                    RecoveryText(report).Contains("DXGI_ERROR_DEVICE_HUNG") && RecoveryText(report).Contains("Present 0x887A0005") &&
+                                    !RecoveryText(report).Contains("{0}");
                                 Shot(code+"-crash-"+width,(FrameworkElement)dialog.Content);
                             }
                             finally {dialog.DialogResult=false;}

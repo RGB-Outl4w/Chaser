@@ -121,6 +121,13 @@ namespace Chaser
         }
         bool diskAlert;
         partial void ConfigureCheck(ProcessStartInfo plan);
+        string HardwareNotice(Bag prepared)
+        {
+            if(Gpu.MeshShaders==false)return T("meshWarning");
+            if(!Gpu.Name.Contains("RTX 5060") || Gpu.Uma!=0 || Profiles.Classify(prepared)=="Custom")
+                return T("customExplain");
+            return "";
+        }
         async Task Launch()
         {
             if(building!=null){building.Cancel();return;}
@@ -159,8 +166,8 @@ namespace Chaser
                     && !Confirm(T("lowRam"),T("ramWarning",Space.Size(hw.AvailableRam),Space.Size(hw.Commit)),T("continue")))return;
                 if(Hardware.Estimate(Gpu,prepared)>Hardware.BudgetMiB(Gpu,prepared) && Hardware.BudgetMiB(Gpu,prepared)>0 &&
                     !Confirm(T("fit"),T("overBudget"),T("continue")))return;
-                if((!Gpu.Name.Contains("RTX 5060") || Gpu.Uma!=0 || Profiles.Classify(prepared)=="Custom") &&
-                    !Confirm(T("customHardware"),T("customExplain"),T("continue")))return;
+                string hardwareNotice=HardwareNotice(prepared);
+                if(hardwareNotice!="" && !Confirm(T("customHardware"),hardwareNotice,T("continue")))return;
                 if(failure!="" && !Confirm(T("recovery"),T(failure)+"\n\n"+T("tryAgainHint"),T("retry")))return;
                 if(prepared["Upscaler"]=="fsr" && !await Task.Run(()=>Generation.Amd.Verified(store.User)))
                 {
