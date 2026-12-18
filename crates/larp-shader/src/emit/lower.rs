@@ -2792,17 +2792,46 @@ fn lane_constant_masks(st: &Structured) -> bool {
 /// The widest wave the host GPU runs (0: not known â€“ no host-specific forms); see
 /// [`set_host_max_wave`].
 static HOST_MAX_WAVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-static HOST_NVIDIA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// The old key stored one byte for NVIDIA. Keep both existing values stable.
+const NVIDIA: u8 = 1;
+const AMD: u8 = 2;
+static HOST_VENDOR: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn vendor_key(vendor: u32) -> u8 {
+    match vendor {
+        0x10de => NVIDIA,
+        0x1002 => AMD,
+        _ => 0,
+    }
+}
+
+/// Select adapter-specific lowering from the actual D3D12 device before starting workers.
+pub fn set_host_vendor(vendor: u32) {
+    HOST_VENDOR.store(vendor_key(vendor), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Part of both the translated shader and warm pipeline manifest identities.
+pub fn host_vendor_key() -> u8 {
+    HOST_VENDOR.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// Tells the translator that the host GPU is NVIDIA (enables opt-in bit-exact NVIDIA
 /// float forms ported from longroad 630bdb4 / VIctory-RTX 7ef45ba4 / foxhound).
 pub fn set_host_nvidia(on: bool) {
-    HOST_NVIDIA.store(on, std::sync::atomic::Ordering::Relaxed);
+    set_host_vendor(if on { 0x10de } else { 0 });
 }
 
 /// Whether the host GPU is NVIDIA's ([`set_host_nvidia`]).
 pub fn host_nvidia() -> bool {
-    HOST_NVIDIA.load(std::sync::atomic::Ordering::Relaxed)
+    host_vendor_key() == NVIDIA
+}
+
+// Separate buffer size queries from uniform loads (#1723). Forcing a separate
+// non-uniform handle on a Radeon image query can instead fault its compiler
+// during PSO creation. Waterfall loads already carry their own per-lane flag.
+// Adapted from skuza-oss/vodka ad61e45.
+fn separate_size_handle(vendor: u8, buffer: bool, waterfall: bool) -> bool {
+    vendor != AMD || (buffer && !waterfall)
 }
 
 #[cfg(test)]
@@ -2866,7 +2895,7 @@ pub fn host_float_bits() -> u32 {
             })
             .unwrap_or(0)
     });
-    resolve_host_float_bits(bits, HOST_NVIDIA.load(std::sync::atomic::Ordering::Relaxed))
+    resolve_host_float_bits(bits, host_nvidia())
 }
 
 #[cfg(test)]
@@ -9514,10 +9543,8 @@ impl<'a> Lower<'a> {
             return Ok(());
         }
         // Measured: the entry is a view of the host's with a size.
-        // Use a dedicated non-uniform handle so AMD's `amdxc64` never merges
-        // `getDimensions` with a uniform load handle (null read at 0x8, +0x861b9f).
         self.note_slot(&src);
-        let h = self.size_view_handle(site, &src, props)?;
+        let h = self.size_view_handle(site, &src, props, image.is_none())?;
         let c = self.cur;
         let i32t = self.s.t.i32;
         let dims = self.s.m.named_struct("dx.types.Dimensions", vec![i32t; 4]);
@@ -9895,16 +9922,22 @@ impl<'a> Lower<'a> {
             .max_by_key(|u| u.table_offset_dwords)
     }
 
-    /// A dedicated non-uniform handle for `dx.op.getDimensions` on a loaded
-    /// descriptor view. AMD's `amdxc64` crashes (`+0x861b9f`, null read at 0x8)
-    /// when `getDimensions` shares a uniform heap handle with buffer loads.
+    /// Handle for `dx.op.getDimensions`. Keep the buffer-load workaround
+    /// without overriding the normal uniformity of a Radeon image descriptor.
     fn size_view_handle(
         &mut self,
         site: Site,
         src: &Source,
         props: (u32, u32),
+        buffer: bool,
     ) -> Result<V, Why> {
-        if let Source::Loaded { load, first } = src {
+        if let Source::Loaded { load, first } = src
+            && separate_size_handle(
+                host_vendor_key(),
+                buffer,
+                self.x.res.waterfall.loads.contains(load),
+            )
+        {
             let index = self.heap_index(*load, *first, false)?;
             let index = self.listed(src, index, false, props);
             return Ok(self.s.heap_handle(self.cur, index, false, true, props));
@@ -16804,6 +16837,25 @@ mod int_image_load_tests {
         ]));
         assert!(names.iter().any(|n| n == "dx.op.textureLoad.f32"), "{names:?}");
         assert!(!names.iter().any(|n| n == "dx.op.textureLoad.i32"), "{names:?}");
+    }
+}
+
+#[test]
+fn dimension_handles_preserve_buffer_and_waterfall_rules() {
+    let amd = vendor_key(0x1002);
+    assert_eq!(amd, AMD);
+    assert_eq!(vendor_key(0x10de), 1);
+    assert_eq!(vendor_key(0x8086), 0);
+    assert!(separate_size_handle(amd, true, false));
+    assert!(!separate_size_handle(amd, true, true));
+    assert!(!separate_size_handle(amd, false, false));
+    assert!(!separate_size_handle(amd, false, true));
+    for other in [0x10de, 0x8086, 0x1414, 0] {
+        for buffer in [true, false] {
+            for waterfall in [true, false] {
+                assert!(separate_size_handle(vendor_key(other), buffer, waterfall));
+            }
+        }
     }
 }
 

@@ -85,6 +85,7 @@ impl Host {
                 }
             }
             let mut device: Option<ID3D12Device> = None;
+            let mut vendor = 0;
             if warp {
                 let factory: IDXGIFactory4 =
                     CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).map_err(err)?;
@@ -100,9 +101,11 @@ impl Host {
                         CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).map_err(err)?;
                     if let Ok(adapter) = factory.EnumAdapterByLuid::<IDXGIAdapter1>(made.GetAdapterLuid())
                         && let Ok(desc) = adapter.GetDesc1()
-                        && (desc.Flags & 2 != 0 || (desc.VendorId == 0x1414 && desc.DeviceId == 0x8c))
                     {
-                        return Err("the default device is the software adapter".to_owned());
+                        if desc.Flags & 2 != 0 || (desc.VendorId == 0x1414 && desc.DeviceId == 0x8c) {
+                            return Err("the default device is the software adapter".to_owned());
+                        }
+                        vendor = desc.VendorId;
                     }
                 }
             }
@@ -122,6 +125,11 @@ impl Host {
                     "the device supports SM {:#x} only",
                     sm.HighestShaderModel.0
                 ));
+            }
+            // `translate --pipelines` builds directly on this device. Keep
+            // the existing explicit NVIDIA diagnostic mode on other hosts.
+            if !super::host_nvidia() {
+                super::set_host_vendor(if vendor == 0x1002 { vendor } else { 0 });
             }
             Ok(Host { device })
         }
