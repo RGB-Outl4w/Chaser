@@ -28,6 +28,9 @@ static CACHE: OnceLock<Cache> = OnceLock::new();
 static HITS: AtomicU64 = AtomicU64::new(0);
 static MISSES: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(feature = "chaser")]
+mod nvidia_103;
+
 /// Keeps translated shaders in `dir` from now on.
 pub fn use_shader_cache(dir: PathBuf) {
     match Cache::open(dir) {
@@ -203,7 +206,10 @@ fn build() -> &'static [u8; 32] {
         }
         // And which clean-up passes ran over the translated code.
         hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
-        *hash.finalize().as_bytes()
+        let key = hash.finalize();
+        #[cfg(feature = "chaser")]
+        let key = nvidia_103::equivalent(key, larp_shader::emit::host_nvidia());
+        *key.as_bytes()
     })
 }
 
