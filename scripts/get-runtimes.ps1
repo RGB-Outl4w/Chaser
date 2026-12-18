@@ -6,6 +6,8 @@ Directory containing vodka.exe. Defaults to the parent of the scripts directory.
 .PARAMETER Components
 Runtimes to install. Defaults to D3D12, DLSS, Streamline, MFG, FSR, and SDL3.
 Use DLSSRR and DLSSINT8 to install the optional DLSS runtimes.
+.PARAMETER VerifyOnly
+Check the selected local files against their pinned hashes and signers. Do not install or repair files.
 .EXAMPLE
 .\scripts\get-runtimes.ps1 -Components D3D12,DLSS,Streamline,MFG,SDL3
 .EXAMPLE
@@ -18,6 +20,7 @@ param(
     [string]$Destination = (Join-Path $PSScriptRoot '..'),
     [ValidateSet('D3D12', 'DLSS', 'DLSSRR', 'DLSSINT8', 'Streamline', 'MFG', 'FSR', 'XeSS', 'SDL3')]
     [string[]]$Components = @('D3D12', 'DLSS', 'Streamline', 'MFG', 'FSR', 'XeSS', 'SDL3'),
+    [switch]$VerifyOnly,
     [switch]$Help
 )
 
@@ -176,6 +179,23 @@ function Save-UpstreamFile {
 }
 
 $Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
+if ($VerifyOnly) {
+    foreach ($component in ($Components | Select-Object -Unique)) {
+        $runtime = $runtimes[$component]
+        $folder = if ($runtime.Folder) { Join-Path $Destination $runtime.Folder } else { $Destination }
+        foreach ($file in $runtime.Files) {
+            $reason = Get-VerificationError (Join-Path $folder $file.Name) $file.Sha256 $runtime.Signer
+            if ($reason) { throw "$($runtime.Label) failed verification for $($file.Name) ($reason)." }
+        }
+        if ($component -eq 'Streamline') {
+            # Streamline discovers plug-ins in its search directory at run time.
+            foreach ($plugin in (Get-ChildItem -LiteralPath $folder -File -Filter '*.dll' -Force)) {
+                if ($plugin.Name -notin $runtime.Files.Name) { throw "Unrecognized Streamline component $($plugin.Name)." }
+            }
+        }
+    }
+    return
+}
 # PATH can hold more than one curl.exe (Windows' own and Git's): take the first.
 $curl = Get-Command curl.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 $previousTls = [Net.ServicePointManager]::SecurityProtocol

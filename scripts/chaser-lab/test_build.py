@@ -1198,6 +1198,16 @@ class LabTests(unittest.TestCase):
         self.assertEqual(stall[5], [200, 110, 50, 3072, 12, 1])
         self.assertEqual([s[0] for s in stall[6]], [-70, 30])
 
+    def test_portable_report_and_development_report_keep_distinct_log_names(self):
+        self.log.write_text(self.report(5))
+        for variant in ("portable", "other", "portable-debug"):
+            self.log.with_name(f"20261212-120002-999-chaser-{variant}-Play.log").write_text(self.report(5))
+        build.build(self.root)
+        bundle = (self.root / "lab/runs.js").read_text(encoding="utf8")
+        runs = json.loads(bundle.removeprefix("receive(").removesuffix(");"))["runs"]
+        self.assertEqual([(r["id"], r.get("portable", False)) for r in runs],
+                         [("20261212-120002-999", True), ("20261212-120001-999", False)])
+
     def test_publish_only_timed_chaser_sessions(self):
         self.log.write_text(self.report(5) + " INFO Chaser slow frame frame=7\n")
         for name in ("20261212-120002-999-vodka-Play.log", "unknown-chaser-Play.log"):

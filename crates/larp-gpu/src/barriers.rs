@@ -228,6 +228,19 @@ pub(crate) struct Texture {
     flags: u32,
 }
 
+// SYNC_NONE promises the rest of the Execute scope contains no access
+// on that side. Multiple title lists can share that scope here. Keep
+// NO_ACCESS, UNDEFINED, discard flags and the exact subresource range.
+#[cfg(feature = "chaser")]
+fn protect_scope(mut b: Texture) -> Texture {
+    for i in 0..2 {
+        if b.sync[i] == SYNC_NONE && b.layout[i] == LAYOUT_UNDEFINED && b.access[i] == ACCESS_NO_ACCESS {
+            b.sync[i] = SYNC_ALL;
+        }
+    }
+    b
+}
+
 /// Every subresource of a texture, as a barrier's range.
 pub(crate) const WHOLE: [u32; 6] = [ALL_SUBRESOURCES, 0, 0, 0, 0, 0];
 
@@ -1082,14 +1095,17 @@ impl Read {
                 self.twins.push((into_twin, at, twin, r.sub));
             }
         }
-        self.textures.push(Texture {
+        let barrier = Texture {
             sync: [before.2, after.2],
             access: [before.1, after.1],
             layout: [before.0, after.0],
             resource,
             sub: r.sub,
             flags: r.flags,
-        });
+        };
+        #[cfg(feature = "chaser")]
+        let barrier = protect_scope(barrier);
+        self.textures.push(barrier);
         self.says.push((at, written_layout(r.layout[1])));
     }
 
@@ -1433,15 +1449,40 @@ fn sanitize_compute_texture(b: &Texture) -> Texture {
     Texture { sync: [sb, sa], access: [ab, aa], layout: [lb, la], ..*b }
 }
 
+// Compute layout conversion may introduce a fresh SYNC_NONE. Apply the
+// shared ExecuteCommandLists scope rule last, after queue sanitization.
+fn recorded_compute_texture(b: &Texture) -> Texture {
+    let t = sanitize_compute_texture(b);
+    #[cfg(feature = "chaser")]
+    let t = protect_scope(t);
+    t
+}
+
 /// One `Barrier` call of the global barriers `globals` and the texture
 /// barriers `textures` (not both empty), a group of each kind there is.
 fn record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Texture]) {
+    #[cfg(feature = "chaser")]
+    let replay = |textures: &[Texture]| {
+        if !textures.is_empty() && crate::host::audit::active().is_some() {
+            for b in textures {
+                if b.sync.contains(&SYNC_NONE) || b.layout.contains(&LAYOUT_UNORDERED_ACCESS) {
+                    tracing::info!(
+                        frame = crate::frame::current(),
+                        list = windows::core::Interface::as_raw(list7) as usize,
+                        raw = b.resource as usize,
+                        sync = ?b.sync, access = ?b.access, layout = ?b.layout, sub = ?b.sub,
+                        "Chaser API texture"
+                    );
+                }
+            }
+        }
+    };
     let on_compute = crate::queues::async_compute()
         && unsafe { list7.GetType() }
             == windows::Win32::Graphics::Direct3D12::D3D12_COMMAND_LIST_TYPE_COMPUTE;
     if on_compute {
         let g: Vec<Global> = globals.iter().map(sanitize_compute_global).collect();
-        let t: Vec<Texture> = textures.iter().map(sanitize_compute_texture).collect();
+        let t: Vec<Texture> = textures.iter().map(recorded_compute_texture).collect();
         let mut groups = [D3D12_BARRIER_GROUP::default(), D3D12_BARRIER_GROUP::default()];
         let mut count = 0;
         if !g.is_empty() {
@@ -1460,10 +1501,14 @@ fn record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Te
             };
             count += 1;
         }
+        #[cfg(feature = "chaser")]
+        replay(&t);
         // SAFETY: an open compute list; `g` and `t` outlive the call.
         unsafe { list7.Barrier(&groups[..count]) };
         return;
     }
+    #[cfg(feature = "chaser")]
+    replay(textures);
     let mut groups = [D3D12_BARRIER_GROUP::default(), D3D12_BARRIER_GROUP::default()];
     let mut count = 0;
     if !globals.is_empty() {
@@ -2138,6 +2183,31 @@ pub(crate) mod stats {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "chaser")]
+    #[test]
+    fn shared_scope_preserves_discard_and_widens_only_undefined_no_access() {
+        let b = Texture {
+            sync: [SYNC_NONE, SYNC_COPY],
+            access: [ACCESS_NO_ACCESS, ACCESS_COPY_SOURCE],
+            layout: [LAYOUT_UNDEFINED, LAYOUT_GENERIC_READ],
+            resource: std::ptr::null_mut(),
+            sub: [2, 1, 0, 1, 0, 1],
+            flags: BARRIER_FLAG_DISCARD,
+        };
+        let wide = protect_scope(b);
+        assert_eq!(wide.sync, [SYNC_ALL, SYNC_COPY]);
+        assert_eq!((wide.layout, wide.access, wide.sub, wide.flags), (b.layout, b.access, b.sub, b.flags));
+        let end = Texture {
+            sync: [SYNC_COPY, SYNC_NONE],
+            access: [ACCESS_COPY_SOURCE, ACCESS_NO_ACCESS],
+            layout: [LAYOUT_GENERIC_READ, LAYOUT_UNDEFINED],
+            ..b
+        };
+        assert_eq!(protect_scope(end).sync, [SYNC_COPY, SYNC_ALL]);
+        assert_eq!(protect_scope(Texture { layout: [LAYOUT_COMMON; 2], ..b }).sync, b.sync);
+        assert_eq!(protect_scope(Texture { access: [ACCESS_COMMON; 2], ..b }).sync, b.sync);
+    }
+
     #[test]
     fn only_discard_or_undefined_layout_invalidates_twin_contents_at_a_barrier() {
         let barrier = Texture {
@@ -2471,6 +2541,13 @@ mod copy_source_layout_tests {
         });
         assert_eq!(u.sync, [SYNC_NONE, SYNC_COMPUTE_SHADING]);
         assert_eq!(u.access, [ACCESS_NO_ACCESS, ACCESS_UNORDERED_ACCESS]);
+        #[cfg(feature = "chaser")]
+        {
+            let recorded = recorded_compute_texture(&u);
+            assert_eq!(recorded.sync, [SYNC_ALL, SYNC_COMPUTE_SHADING]);
+            assert_eq!((recorded.access, recorded.layout), (u.access, u.layout));
+            assert_eq!(recorded_compute_texture(&t).sync, t.sync);
+        }
 
         // DIRECT_QUEUE_GENERIC_READ (19) maps to COMPUTE_QUEUE_GENERIC_READ (25) and
         // strips graphics-only access bits while keeping SHADER_RESOURCE.

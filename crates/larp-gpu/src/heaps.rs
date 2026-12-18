@@ -810,6 +810,11 @@ pub(crate) fn tiles(device: &ID3D12Device, kind: Kind, pool: crate::hostmem::Poo
     };
     let (heap, number, at) = take(device, kind, len)?;
     crate::hostmem::piece(pool, kind.place(), len);
+    #[cfg(feature = "chaser")]
+    if kind == Kind::CardGeometryTiles {
+        static FIRST: std::sync::Once = std::sync::Once::new();
+        FIRST.call_once(|| tracing::info!("Chaser compact geometry allocation"));
+    }
     Some(Tiles { heap, number, at, len, kind, pool })
 }
 

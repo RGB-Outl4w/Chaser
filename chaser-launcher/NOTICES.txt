@@ -1,4 +1,4 @@
-CHASER 1.0.3 • Windows x64
+CHASER 1.0.4 • Windows x64
 
 Chaser is a modified VODKA compatibility layer and a separate Windows launcher.
 Chaser and VODKA are distributed under GPL-3.0-or-later. See LICENSE.txt.

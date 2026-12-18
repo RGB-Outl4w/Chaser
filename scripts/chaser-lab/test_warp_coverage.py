@@ -44,6 +44,26 @@ class CoverageTests(unittest.TestCase):
                 summarize(rows)
         self.assertIsNone(summarize([self.row])["pairs"])
 
+    def test_midpoint_rechecks_identity_freshness_and_token(self):
+        pair = ('Chaser warp pair frame=99 origin=5115 list=7 submission=17 '
+                'planes=[[1280, 720], [1280, 720], [1920, 1080]] same=1 depth_alive=1 '
+                'bound="same" guard="current" geometry="rotation" newer_us=22000 '
+                'travel_micro_units=0 midpoint_udeg=500 error_udeg=300 '
+                'valid=1 border=[0, 0, 0, 0]')
+        row = self.row.replace("fresh=1", "motion=1 fresh=1").replace("token=5115", "token=5116")
+
+        def candidates(p, r):
+            return summarize([p, r], 5115, 5115)["pairs"]["viewport_candidates"]
+
+        self.assertEqual(candidates(pair, row), 1)
+        for field in ("same=1", "depth_alive=1", "list=7", "submission=17"):
+            self.assertEqual(candidates(pair.replace(field, field.split("=")[0] + "=0"), row), 0)
+        stale = row.replace("request", "stale").replace("need=[0, 32, 8, 8]", "need=[0, 0, 0, 0]")
+        self.assertEqual(candidates(pair, stale), 0)
+        for old, new in (("fresh=1", "fresh=0"), ("5116", "5117"),
+                         ("age_us=12000", "age_us=55001")):
+            self.assertEqual(candidates(pair, row.replace(old, new)), 0)
+
     def test_split_each_sample_before_taking_percentiles(self):
         first = self.row.replace("age_us=12000", "age_us=12000 to_host_us=10000 motion=1")
         stale = first.replace("99", "100").replace("5115", "5116").replace(

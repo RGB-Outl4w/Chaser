@@ -127,6 +127,7 @@ namespace Chaser
             if(dlssOnly && b.Get("Upscaler")!="dlss")return "requiresDlss";
             if(b.Get("Upscaler")=="off" || (!gpu.Rtx && b.Get("Upscaler")!="fsr"))return "requiresUpscaler";
             if(!gpu.Rtx && b.Get("Reflex")!="off")return "noReflex";
+            if(Experiments.NeedsNative(b))return "trialNative";
             if(b.Get("Cap")!="30")return "fgCap";
             if(b.On("Hdr"))return "fgHdr";
             if(b.On("Vsync"))return "fgSync";
@@ -147,6 +148,8 @@ namespace Chaser
             }
             if(gpu.Dxr<11)next["Ray"]="off";
             next["Cap"]="30";next["Hdr"]="0";next["Vsync"]="0";
+            if(next.Get("Adaptive")=="assist")next["Adaptive"]="off";
+            if(Experiments.NeedsNative(next) || Experiments.GpuReason(gpu,next)!="")next["GpuTrial"]="off";
             if(Id(b)==1 && b.Get("Reflex")=="off")next["Reflex"]="on";
             return next;
         }

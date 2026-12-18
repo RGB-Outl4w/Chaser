@@ -23,6 +23,22 @@ try {
         foreach ($file in '0','1') { [IO.File]::WriteAllText("$testRoot\$path\$file", $path) }
         [IO.File]::WriteAllBytes("$testRoot\$path\manifest", (New-TestManifest 'SettingsProfileSettings'))
     }
+    # Synthetic local-only check. Missing or corrupt optional files must never trigger repair.
+    $probe = "$testRoot\verify"
+    foreach ($corrupt in $false,$true) {
+        if ($corrupt) {
+            $null = New-Item -ItemType Directory -Path "$probe\streamline"
+            [IO.File]::WriteAllText("$probe\streamline\sl.interposer.dll", "invalid")
+        }
+        try {
+            & "$PSScriptRoot\get-runtimes.ps1" -Destination $probe -Components Streamline -VerifyOnly
+            throw 'Invalid component accepted.'
+        } catch {
+            if ($_ -notmatch 'sl\.interposer\.dll' -or ($corrupt -and $_ -notmatch 'SHA-256')) { throw }
+        }
+        if (!$corrupt -and (Test-Path -LiteralPath $probe)) { throw 'VerifyOnly created an installation.' }
+    }
+    if ([IO.File]::ReadAllText("$probe\streamline\sl.interposer.dll") -ne 'invalid') { throw 'VerifyOnly modified an optional component.' }
     $data = "$testRoot\data"
     $copy = "$testRoot\copy"
     Save-ChaserTestSettings $data $copy
@@ -156,10 +172,37 @@ try {
         try { & "$PSScriptRoot\chaser.ps1" Play -DlssPreset M @options; throw 'Missing DLSS preset guard.' }
         catch { if ($_ -notmatch 'DlssPreset requires') { throw } }
     }
-    try { & "$PSScriptRoot\chaser.ps1" Check -DisplayTimings; throw 'Missing display guard.' }
+    # Each call also lacks TestProfile so a regressed guard cannot start Play.
+    foreach ($flag in 'CHASER_TRIAL_MODE','CHASER_TRIAL_WARM','CHASER_FLIGHT_PREFIX','CHASER_TILE_ORDER') {
+        $prior = [Environment]::GetEnvironmentVariable($flag)
+        try {
+            [Environment]::SetEnvironmentVariable($flag,'1')
+            try { & "$PSScriptRoot\chaser.ps1" Play -MemoryCheck; throw "Allowed $flag outside the lab." }
+            catch { if ($_ -notmatch 'Isolated trial requires') { throw } }
+        } finally { [Environment]::SetEnvironmentVariable($flag,$prior) }
+    }
+    foreach ($case in @(@{AdaptiveAssist=$true},@{AssistKey=('a'*32)},@{AdaptiveAssist=$true;AssistKey=('A'*32)})) {
+        try { & "$PSScriptRoot\chaser.ps1" Play -MemoryCheck @case; throw 'Unexpected assist outside a compatible run.' }
+        catch { if ($_ -notmatch 'AdaptiveAssist requires') { throw } }
+    }
+    $savedWindows = $env:CHASER_TRIAL_WINDOWS
+try {
+    foreach ($order in 'abba','baab') {
+        $env:CHASER_TRIAL_WINDOWS = "$order@301"
+        try { & "$PSScriptRoot\chaser.ps1" Play -MemoryCheck; throw "Allowed crossover outside the lab." }
+        catch { if ($_ -notmatch 'Isolated trial requires') { throw } }
+    }
+} finally { $env:CHASER_TRIAL_WINDOWS = $savedWindows }
+try { & "$PSScriptRoot\chaser.ps1" Check -DisplayTimings; throw 'Missing display guard.' }
     catch { if ($_ -notmatch 'DisplayTimings requires') { throw } }
     try { & "$PSScriptRoot\chaser.ps1" Check -FrameProbe; throw 'Missing probe guard.' }
     catch { if ($_ -notmatch 'FrameProbe requires') { throw } }
+    foreach ($options in @(@{}, @{FrameCheck=$true})) {
+        try { & "$PSScriptRoot\chaser.ps1" Check -FrameLinks @options; throw 'Missing frame link guard.' }
+        catch { if ($_ -notmatch 'FrameLinks requires') { throw } }
+    }
+    try { & "$PSScriptRoot\chaser.ps1" Check -FrameCheck -DisplayTimings -FrameLinks -CameraTurn -FrameGeneration 2; throw 'Missing isolated Play guard.' }
+    catch { if ($_ -notmatch 'FrameCheck requires') { throw } }
     try { & "$PSScriptRoot\chaser.ps1" Check -TurnPattern Mixed; throw 'Missing turn route guard.' }
     catch { if ($_ -notmatch 'TurnPattern requires') { throw } }
     try { & "$PSScriptRoot\chaser.ps1" Check -CameraTurn; throw 'Missing turn guard.' }
@@ -167,7 +210,7 @@ try {
     try { & "$PSScriptRoot\chaser.ps1" Check -FrameCheck -FrameProbe -CameraTurn -FrameGeneration 2; throw 'Turn allowed with FG.' }
     catch { if ($_ -notmatch 'CameraTurn requires') { throw } }
     foreach ($options in @(@{FrameGeneration=3}, @{Fps=60}, @{FidelityCheck=$true}, @{NoWarmup=$true},
-            @{DlssPreset='K'}, @{RestartCycles=2}, @{StabilitySeconds=90}, @{Dlss='Balanced'})) {
+            @{DlssPreset='K'}, @{RestartCycles=2}, @{StabilitySeconds=90}, @{Dlss='Balanced'}, @{GpuDiagnostics=$true})) {
         try { & "$PSScriptRoot\chaser.ps1" Play -TestProfile -TestVariant 063 -FrameCheck @options; throw 'Missing FrameCheck guard.' }
         catch { if ($_ -notmatch 'FrameCheck requires') { throw } }
     }
@@ -305,6 +348,17 @@ try {
     if (((Get-ChaserWarmKeys $testRoot) -split ' ').Count -ne 64) { throw 'Incorrect control list.' }
     $env:CHASER_PREDICTIVE = '1'
     if ((Get-ChaserWarmKeys $testRoot) -ne ($keys -join ' ')) { throw 'Lost history during control run.' }
+    $portable = "$testRoot\logs\20261212-120003-111-chaser-portable-Play.log"
+    $other = "$testRoot\logs\20261212-120004-111-chaser-unknown-Play.log"
+    $sample = 'pipeline: stall on draw/dispatch ms={0} kind="graphics_depth" frame=3 key="{1:x32}"'
+    @($sample -f 1350,222; $sample -f 1230,222) | Set-Content -LiteralPath $portable
+    ($sample -f 1900,223) | Set-Content -LiteralPath $other
+    $extra = (Get-ChaserWarmKeys $testRoot) -split ' '
+    if ($extra.Count -ne 192 -or $extra[0] -ne (222).ToString('x32') -or
+        $extra[1] -ne $keys[0] -or $extra -contains (223).ToString('x32')) {
+        throw 'Portable history was skipped or mixed with an unknown build.'
+    }
+    Clear-Content -LiteralPath $portable
     $hint = 'Chaser observer timeline us base={0:x32} key=abcd demand=-1 ready=false markov=50 frequency=60' -f 42
     $summary = 'Chaser observer resources frames=200 lost=0 hook_us=123 history_bytes=88 replay_us=9'
     $observer = @{}
@@ -315,7 +369,7 @@ try {
     if ($observer.CHASER_OBSERVER_UNUSED) { throw 'Duplicate or incomplete trace counted as new evidence.' }
     @($hint,$summary) | Set-Content -LiteralPath $second
     $rankedAgain = Get-ChaserWarmKeys $testRoot $observer
-    if ($rankedAgain -ne ($keys -join ' ') -or $observer.CHASER_OBSERVER_UNUSED -ne (42).ToString('x32')) {
+    if ($rankedAgain -ne ($extra -join ' ') -or $observer.CHASER_OBSERVER_UNUSED -ne (42).ToString('x32')) {
         throw 'Weak observer candidates and startup priorities must remain separate.'
     }
     $frequencyOnly = $hint.Replace('markov=50','markov=-1')

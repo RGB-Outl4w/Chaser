@@ -1,4 +1,4 @@
-//! Phase 12A. Shadow admission for one optional job. No queue or settings writes.
+//! Admission telemetry. Only an explicit, separately armed trial can offer a job.
 //! The wire format and the outcome horizon are checked by chaser-lab/adaptive.py.
 use super::{
     IN_WAIT, WORKERS, avail_memory_headroom, bulk_building, making_now, startup_active, waiting,
@@ -133,6 +133,7 @@ pub(crate) struct Adaptive {
     count: u64,
     clean: u8,
     capacity_epoch: u64,
+    trial: Option<super::assist::Trial>,
     flags: [u16; BATCH],
     ns: u64,
     peak_ns: u64,
@@ -144,6 +145,7 @@ impl Adaptive {
             count: 0,
             clean: 0,
             capacity_epoch: 0,
+            trial: super::assist::Trial::from_env(),
             flags: [0; BATCH],
             ns: 0,
             peak_ns: 0,
@@ -151,6 +153,14 @@ impl Adaptive {
     }
 
     pub(crate) fn from_env() -> Option<Self> {
+        if super::assist::learning() {
+            if super::assist::spent() {
+                return None;
+            }
+            // Player assist does not allocate or flush the lab's long trace.
+            let state = Self::new();
+            return state.trial.is_some().then_some(state);
+        }
         (std::env::var("CHASER_ADAPTIVE").as_deref() == Ok("observe")).then(|| {
             TRACE.get_or_init(|| Trace::new(BLOCKS));
             Self::new()
@@ -175,6 +185,11 @@ impl Adaptive {
     }
 
     pub(crate) fn present(&mut self, dt: u32, draws: u64, wait_us: u64) {
+        // Once the sole player offer is spent, later presents need no more
+        // admission samples. Independent lab observation continues as usual.
+        if super::assist::learning() && super::assist::spent() {
+            return;
+        }
         let start = Instant::now();
         let full = self.observe(Sample {
             dt,
@@ -186,7 +201,15 @@ impl Adaptive {
             pressure: crate::cardmem::pressure_level() != 0,
         });
         let flags = self.flags[((self.count - 1) % BATCH as u64) as usize];
-        super::observer::retry_sample(flags & !OFFER, &mut self.capacity_epoch);
+        let clear = if super::assist::learning() {
+            let veto = crate::host::retirement::capacity_veto(&mut self.capacity_epoch);
+            !veto && flags & !OFFER == 0
+        } else {
+            super::observer::retry_sample(flags & !OFFER, &mut self.capacity_epoch)
+        };
+        if let Some(trial) = &mut self.trial {
+            trial.sample(clear, self.capacity_epoch);
+        }
         let cost = start.elapsed().as_nanos() as u64;
         self.ns += cost;
         self.peak_ns = self.peak_ns.max(cost);

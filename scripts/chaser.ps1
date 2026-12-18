@@ -15,9 +15,12 @@ param(
     [switch]$IsolateProgress,
     [switch]$MemoryCheck,
     [switch]$AdaptiveObserver,
+    [switch]$AdaptiveAssist,
+    [string]$AssistKey,
     [switch]$FrameCheck,
     [switch]$DisplayTimings,
     [switch]$FrameProbe,
+    [switch]$FrameLinks,
     [switch]$CameraTurn,
     [ValidateSet('Original', 'Mixed', 'Short', 'Ramp')]
     [string]$TurnPattern = 'Original',
@@ -92,9 +95,12 @@ if ($FrameProbe -and !$FrameCheck) {
 if ($PSBoundParameters.ContainsKey('TurnPattern') -and !$CameraTurn) {
     throw 'TurnPattern requires -CameraTurn.'
 }
-if ($CameraTurn -and ((!$FrameProbe -and !$FidelityCheck) -or $FrameGeneration -or $SunPairs -or
+if ($FrameLinks -and (!$FrameCheck -or !$DisplayTimings -or $env:LARP_INPUT_SCRIPT -or $env:CHASER_WARP_COVERAGE -eq '1')) {
+    throw 'FrameLinks requires an isolated FrameCheck with DisplayTimings and no other route or warp probe.'
+}
+if ($CameraTurn -and ((!$FrameLinks -and ((!$FrameProbe -and !$FidelityCheck) -or $FrameGeneration)) -or $SunPairs -or
     $RestartCycles -or $env:LARP_INPUT_SCRIPT)) {
-    throw 'CameraTurn requires native FrameCheck with FrameProbe or an isolated FidelityCheck without a competing route.'
+    throw 'CameraTurn requires FrameLinks, native FrameProbe or an isolated FidelityCheck without a competing route.'
 }
 if ($Mode -eq 'Play' -and $env:CHASER_WARP_COVERAGE -eq '1' -and
     (!$FrameProbe -or $FrameGeneration -or $SunPairs -or $env:CHASER_RT_LIFETIME -eq '1' -or
@@ -118,7 +124,7 @@ if ($FrameCheck) {
         $FrameGeneration -notin 0,2 -or $RestartCycles -or $StabilitySeconds -or $CloseCheckSeconds -or
         $Portwatch -or $WarmupKeys -or $NoWarmup -or $NoSplash -or $ReplaySettingsFrom -or $StreamBudgetMiB -or
         $env:CHASER_PRIME_BINDS -match '^\s*(0|off)\s*$' -or
-        $FidelityCheck -or $Screenshots -or $NoDepthOfField -or $CinematicFocus -or $GpuDiagnostics -or
+        $FidelityCheck -or $Screenshots -or $NoDepthOfField -or $CinematicFocus -or ($GpuDiagnostics -and !$FrameLinks) -or
         $env:LARP_CAPTURE -or $env:LARP_CAPTURE_WORLD -or $env:CHASER_SCREENSHOTS -or
         $env:CHASER_OBSERVER -eq '1' -or $env:LARP_MIPS_READ_POOL -match '^\s*(0|off)\s*$') {
         throw 'FrameCheck requires Chaser Play -TestProfile -TestVariant 063 with Quality M, 30 FPS, FG off or 2x and standard warmup, route and capture settings.'
@@ -192,8 +198,47 @@ if ($FidelityCheck) {
     }
     $MemoryCheck = $true
 }
+# Lab actions are independent. Diagnostics can observe an action but may not enable a second one.
+$compileTrial = $env:CHASER_TRIAL_MODE -or $env:CHASER_TRIAL_WARM
+$flightTrial = $env:CHASER_FLIGHT_PREFIX -ceq '1'
+if ($Mode -eq 'Play' -and $env:CHASER_TRIAL_WINDOWS) {
+    $giTrial = $env:CHASER_TEMPORAL_GI -ceq 'on'
+    [uint64]$windowFirst = 0
+    if ($env:CHASER_TRIAL_WINDOWS -cnotmatch '^(abba|baab)@([0-9]+)$' -or
+        ![uint64]::TryParse($Matches[2], [ref]$windowFirst) -or $windowFirst % 60 -ne 1 -or
+        $windowFirst -gt ([uint64]::MaxValue - 2880) -or $flightTrial -eq $giTrial -or
+        !$StabilitySeconds -or $Portable -or $compileTrial -or
+        $env:CHASER_QUEUE_TOTALS -cne '1' -or $env:CHASER_ROUTE_POSES -cne '1' -or
+        $env:CHASER_FRAME_CHECK -cne '1' -or $env:CHASER_QUERY_POOL -ceq '1' -or
+        $env:CHASER_INDIRECT_POOL -ceq '1' -or $env:LARP_HEAP_DIRECT -ceq '1') {
+        throw 'Isolated trial requires delivery, camera and queue records for one native scheduling or temporal GI crossover.'
+    }
+}
+# The validated mapping and barrier behavior is built in. Only the old
+# one-way ordering comparison still needs an isolated debug run.
+$mappingTrial = $env:CHASER_TILE_ORDER -ceq '1'
+if ($Mode -eq 'Play' -and ($compileTrial -or $flightTrial -or $mappingTrial)) {
+    if (!$MemoryCheck -or !$TestProfile -or $TestVariant -ne '063' -or $Baseline -or $Portable -or
+        $Fps -ne 30 -or $FrameGeneration -or $Portwatch -or $env:CHASER_RT_LIFETIME -eq '1' -or
+        $env:CHASER_TEMPORAL_GI -cin 'probe','on' -or $env:CHASER_WARP_COVERAGE -eq '1' -or
+        ($mappingTrial -and ($compileTrial -or $flightTrial -or $env:CHASER_TILE_TRACE -cne '1' -or $env:LARP_D3D12_DEBUG -cne '1')) -or
+        ($compileTrial -and ($flightTrial -or !$AdaptiveObserver -or !$env:CHASER_PAIR_TRACE -or
+            $env:CHASER_OBSERVER -cne '1' -or ($env:CHASER_TRIAL_MODE -and $env:CHASER_TRIAL_WARM)))) {
+        throw 'Isolated trial requires one guarded native 30 FPS test-063 action. Compilation trials also require AdaptiveObserver and a pair trace.'
+    }
+}
 if ($AdaptiveObserver -and (!$MemoryCheck -or $FrameCheck -or $Fps -ne 30 -or $FrameGeneration -ne 0)) {
     throw 'AdaptiveObserver requires guarded native 30 FPS test-063 play without FrameCheck.'
+}
+if ($AdaptiveAssist -or $AssistKey) {
+    if (!$AdaptiveAssist -or $AdaptiveObserver -or $Mode -ne 'Play' -or !$TestProfile -or $TestVariant -ne '063' -or
+        !$MemoryCheck -or $Fps -ne 30 -or $FrameGeneration -or $Baseline -or $Portwatch -or $compileTrial -or
+        $flightTrial -or $mappingTrial -or $env:CHASER_TRIAL_WINDOWS -or $env:CHASER_TEMPORAL_GI -cin 'probe','on' -or
+        $env:CHASER_INDIRECT_POOL -ceq '1' -or $env:CHASER_COMPACT_HEAPS -ceq '1' -or $env:CHASER_RT_LIFETIME -ceq '1' -or
+        $env:CHASER_EARLY_DXCACHE -ceq '1' -or
+        ($AssistKey -and $AssistKey -cnotmatch '\A[0-9a-f]{32}\z')) {
+        throw 'AdaptiveAssist requires isolated native 30 FPS test-063 play and at most one lowercase base key.'
+    }
 }
 if ($MemoryCheck) {
     if ($Mode -ne 'Play' -or !$TestProfile -or $TestVariant -ne '063' -or $Baseline) {
@@ -331,7 +376,7 @@ try {
         }
         if ($Portable) {
             # Keep source, registry and user directory names out of portable diagnostics.
-            $settings.VODKA_BUILD_ID = "chaser-portable-1.0.3"
+            $settings.VODKA_BUILD_ID = "chaser-portable-1.0.4"
             $settings.LARP_OPUS_SRC = '..\..\third-party\opus-1.5.2'
             $settings.RUSTFLAGS = $null
             $settings.CARGO_ENCODED_RUSTFLAGS = @('-C', 'target-cpu=x86-64',
@@ -390,7 +435,14 @@ try {
                     throw "Missing $dll.dll. Run Check -InstallRuntimes before using frame generation."
                 }
             }
-            $settings.LARP_STREAMLINE_DIR = $sl
+            if ($FrameLinks -or ($TestProfile -and $TestVariant -eq '063' -and !$Baseline)) {
+            try {
+                & "$PSScriptRoot\get-runtimes.ps1" -Destination "$bin\optional" -Components Streamline -VerifyOnly
+            } catch {
+                throw "Frame generation stayed off. $($_.Exception.Message) Restart with -FrameGeneration 0 or repair the optional files before retrying."
+            }
+        }
+        $settings.LARP_STREAMLINE_DIR = $sl
             $settings.LARP_FRAME_GENERATOR = 'dlss'
             $settings.LARP_REFLEX = 'on'
             $settings.LARP_MFG_UNLOCKER = $null
@@ -472,6 +524,7 @@ try {
                         Set-ChaserFrameCheck $settings
                         $settings.CHASER_DISPLAY_TIMINGS = [string][int][bool]$DisplayTimings
                         $settings.CHASER_FRAME_PROBE = [string][int][bool]$FrameProbe
+                        $settings.CHASER_FRAME_LINKS = [string][int][bool]$FrameLinks
                     }
                 }
             }
@@ -491,7 +544,9 @@ try {
         if ($TestProfile) { $settings.LARP_DISPLAY_MODE = 'windowed' }
         if ($GpuDiagnostics) { $settings.LARP_D3D12_DRED = '1' }
         if ($MemoryCheck) { $settings.CHASER_INTERVALS = '1' }
-        $settings.CHASER_ADAPTIVE = if ($AdaptiveObserver) { 'observe' } else { 'off' }
+        $settings.CHASER_ADAPTIVE = if ($AdaptiveObserver) { 'observe' } elseif ($AdaptiveAssist) { 'assist' } else { 'off' }
+        $settings.CHASER_ASSIST_KEY = if ($AdaptiveAssist -and $AssistKey) { $AssistKey } else { $null }
+        if ($AdaptiveAssist) { $settings.LARP_XESS_FG = '0' }
         if ($GpuTimings) { $settings.LARP_CARD_TIMES = '1' }
         $settings.CHASER_TRACE_SUSPEND = if ($TraceSuspend) { '1' } else { $null }
         if ($StageTimings) { $settings.CHASER_STAGE_TIMING = '1' }
@@ -564,6 +619,7 @@ try {
                 frameCheck = [bool]$FrameCheck
                 displayTimings = [bool]$DisplayTimings
                 frameProbe = [bool]$FrameProbe
+                frameLinks = [bool]$FrameLinks
                 warpCoverage = $env:CHASER_WARP_COVERAGE -eq '1'
                 heapProbe = $env:CHASER_HEAP_PROBE -ceq '1'
                 bindingProbe = $env:CHASER_BIND_PROBE -ceq '1'
@@ -573,6 +629,10 @@ try {
                 detileReuse = $env:CHASER_DETILE_REUSE -ceq '1'
                 scratchTiers = $env:CHASER_SCRATCH_TIERS -ceq '1'
                 indirectPool = $env:CHASER_INDIRECT_POOL -ceq '1'
+                compactHeaps = $env:CHASER_COMPACT_HEAPS -ceq '1'
+                earlyDxCache = $env:CHASER_EARLY_DXCACHE -ceq '1'
+        flightPrefix = $env:CHASER_FLIGHT_PREFIX
+        trialWindows = $env:CHASER_TRIAL_WINDOWS
                 trimCardSpares = $env:CHASER_TRIM_CARD_SPARES -ceq '1'
                 slabUnlock = $env:CHASER_SLAB_UNLOCK -ceq '1'
                 cameraTurn = [bool]$CameraTurn
@@ -582,6 +642,8 @@ try {
                 bindTiming = $env:CHASER_BIND_TIMING -eq '1'
                 observer = $env:CHASER_OBSERVER -ceq '1'
                 adaptiveObserver = [bool]$AdaptiveObserver
+                adaptiveAssist = [bool]$AdaptiveAssist
+                assistArmed = [bool]$AssistKey
                 frameCapture = [bool]($env:LARP_CAPTURE -or $env:CHASER_SCREENSHOTS)
                 stageTiming = $env:CHASER_STAGE_TIMING -eq '1'
                 traceUpdateMs = if ($env:CHASER_TRACE_UPDATE_MS -match '^\d{1,6}$') { [int]$env:CHASER_TRACE_UPDATE_MS }

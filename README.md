@@ -51,7 +51,7 @@ Supply your own complete, lawfully obtained installation and compatible external
 | CPU | AVX2 support. The reference machine uses an eight-core Ryzen 7 7800X3D |
 | Graphics | Current Direct3D 12 drivers and Shader Model 6.6. The tested presets use GeForce RTX hardware ray tracing and DLSS |
 | Memory | Reference system with 32 GiB RAM and an 8 GiB RTX 5060. Leave room for Windows commit and other applications |
-| Storage | About 94 MiB installed plus working space. A fresh default instance recommends 16 GiB free, excluding the game and any developer tools |
+| Storage | About 235 MiB extracted with the bundled graphics components. Keep 16 GiB free for a new instance, excluding the game and any developer tools |
 
 These are the tested conditions and prerequisites. Hardware detection alone cannot predict performance. On systems with multiple GPUs, check the rendering adapter in **Advanced**. The adapter driving the display can be different.
 
@@ -98,7 +98,7 @@ To upgrade, close the game and launcher, back up your data and extract the compl
 | Codecs and storage | [Formats](crates/larp-formats), [Opus](crates/larp-opus), [DEFLATE](crates/larp-deflate) | Decode data and audio used by the runtime |
 | User experience | [Chaser launcher](chaser-launcher), [scripts](scripts) | Validate setup, manage settings, start the host and report session results |
 
-Chaser Adaptive uses local observations to guide preparation. Reusing verified work can reduce repeat stalls. A first encounter can still require compilation. Experiments such as prediction and query reuse stay separate from the default behavior until measurements justify a change.
+Chaser Adaptive can record timing or prepare one graphics pipeline that caused a repeat wait in two clean sessions. A first encounter can still require compilation. The optional GPU trials cover early NVIDIA cache trimming, smaller heaps, draw buffer reuse and ray tracing resource lifetime. See the [player guide](chaser-launcher/README.en.md) for requirements, measurements and rollback.
 
 ## Build and test
 
@@ -122,7 +122,7 @@ cargo test --locked -p larp-shader --test shadow_atlas
 
 For local development with external fixtures, set `CHASER_SHADER_ROOT` to an absolute directory outside the checkout containing `replace\` and, for the optional hardware tests, `chaser-bindings\`. The external atlas test is opt-in. Set `CHASER_TITLE` or pass `-Title` to the development script. Use an isolated test profile for gameplay tests. Keep these paths out of commits.
 
-Two runtime experiments are available for isolated development runs. Leave both variables unset for the standard configuration.
+For isolated development runs, leave experimental variables unset for the standard configuration. Examples include the following options.
 
 - `CHASER_COMPACT_HEAPS=1` uses smaller card heaps and separate geometry heaps on cards with less than 10 GiB of dedicated memory. It also limits idle scratch memory per size and separates fixed prebuilt ray tracing slabs on tight budgets. Compare memory pressure and allocation stalls on the same route.
 - `LARP_DSP_SIMD=1` enables the AVX2 and FMA audio convolution path on supported x64 processors. Fused operations can change rounding.

@@ -34,7 +34,7 @@ def paired_results(samples):
     hypothetical = Counter()
     complete = matched = alive = same = valid = 0
     motion, current = [], []
-    for pair, plan in samples:
+    for pair, plan, observation in samples:
         for k, counter in groups.items():
             counter[pair[k].strip('"')] += 1
         alive += int(pair["depth_alive"] == "1")
@@ -56,7 +56,14 @@ def paired_results(samples):
         for policy, budget in budgets(plan):
             if all(a >= b for a, b in zip(budget, pad)):
                 hypothetical[policy] += 1
-        complete += int(pair["bound"] == '"same"' and pair["guard"] == '"current"'
+        # A useful angle and an apparent binding alone cannot establish
+        # fresh input. Cross-check the independent presentation record too.
+        complete += int(pair["bound"] == '"same"' and pair["same"] == "1"
+                        and pair["depth_alive"] == "1" and int(pair["list"]) > 0
+                        and int(pair["submission"]) > 0 and pair["guard"] == '"current"'
+                        and observation["fresh"] == "1" and observation["status"] == '"request"'
+                        and int(observation["token"]) == int(pair["origin"]) + 1
+                        and int(observation["age_us"]) <= 55000
                         and pair["geometry"] == '"rotation"' and not any(pad))
     def errors(series):
         return dict(n=len(series), improved=sum(b < a for a, b in series),
@@ -122,7 +129,7 @@ def summarize(lines, first=5115, last=5505):
             json.loads(fields[key]) for key in ("render", "output", "scene", "planned", "need")
         )
         if pairs and fields.get("motion") == "1":
-            selected.append((pairs[int(fields["frame"]), token], plan))
+            selected.append((pairs[int(fields["frame"]), token], plan, fields))
         if any(len(d) != 2 or not all(type(v) is int and v > 0 for v in d)
                for d in (render, output, scene)):
             raise ValueError(f"Invalid dimensions at origin {token}")

@@ -1,5 +1,7 @@
 //! FrameCheck only. Attribute Streamline's existing state query to the
 //! preceding Present. Querying the SDK again would consume its counters.
+pub(crate) mod links;
+
 use std::cell::Cell;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -99,7 +101,10 @@ impl Block {
         self.count += 1;
         self.focused += u64::from(current.focused);
         self.ok += u64::from(current.ok);
-        self.ids += u64::from(current.id != 0 && current.id < next.id);
+        // Loading frames can take their own Reflex number while a tick
+        // is still in flight. A rising number alone can skip that tick.
+        let consecutive = current.id != 0 && current.id.checked_add(1) == Some(next.id);
+        self.ids += u64::from(consecutive);
         self.fg_us += current.fg_us;
         self.present_us += current.present_us;
         if let Some(us) = current.tick_us {
@@ -110,8 +115,9 @@ impl Block {
         if let Some(tag) = current.tag {
             self.hudless += u64::from(tag.hudless);
             self.resets += u64::from(tag.reset);
-            if tag.outputs.is_some()
-                && let Some(n) = next.tag.and_then(|t| t.outputs)
+            if consecutive && current.focused && next.focused && current.ok && next.ok
+                && !tag.reset && tag.outputs.is_some()
+                && let Some(n) = next.tag.filter(|t| !t.reset).and_then(|t| t.outputs)
             {
                 self.covered += 1;
                 self.outputs += u64::from(n);
@@ -176,6 +182,7 @@ impl Probe {
         ok: bool,
         fg_us: u64,
         present_us: u64,
+        stamps: (i64, i64),
     ) {
         if !*ENABLED {
             return;
@@ -207,6 +214,7 @@ impl Probe {
             fg_us,
             present_us,
         };
+        links::present(current, chain, stamps.0, stamps.1);
         if probing() {
             crate::framewarp::observer::focus(focused && ok);
             if frame % 60 == 0 {
@@ -271,8 +279,11 @@ fn sample_display() {
     let start = Instant::now();
     let mut last = 0;
     let (mut busy, mut polls, mut unavailable) = (0u64, 0u64, 0u64);
+    let mut media = Cadence::default();
+    let mut previous = None;
+    let mut media_valid = 0u64;
     while start.elapsed() < Duration::from_secs(190) {
-        if let Some((frame, stats)) = host.delivery_stats() {
+        if let Some((frame, stats, output)) = host.delivery_stats() {
             if !(1501..=6000).contains(&frame) {
                 break;
             }
@@ -280,10 +291,31 @@ fn sample_display() {
             polls += 1;
             unavailable += u64::from(stats.is_none());
             cadence.record(stats);
+            if links::enabled() {
+                let key = output.map(|m| (m.count, m.refresh));
+                media.record(key);
+                media_valid += u64::from(key.is_some());
+                if (stats, key) != previous.unwrap_or_default() {
+                    let at = links::stamp();
+                    let (dx, refresh) = stats.unwrap_or_default();
+                    let (count, screen) = key.unwrap_or_default();
+                    tracing::info!(
+                        frame, at, valid = stats.is_some(), dx, refresh, media = key.is_some(),
+                        count, screen, sync = output.map_or(0, |m| m.sync_refresh),
+                        reference = output.map_or(0, |m| m.sync_qpc),
+                        mode = output.map_or(-1, |m| m.composition), "Chaser output link"
+                    );
+                }
+                previous = Some((stats, key));
+            }
         } else {
             busy += 1;
         }
         std::thread::sleep(Duration::from_millis(if probing() { 1 } else { 2 }));
+    }
+    if links::enabled() {
+        tracing::info!(media_valid, polls, missed = media.missed, disjoint = media.disjoint,
+            longest = media.longest, refresh_intervals = ?media.histogram, "Chaser media cadence");
     }
     tracing::info!(
         last, missed = cadence.missed, disjoint = cadence.disjoint, longest = cadence.longest, polls, busy, unavailable,
@@ -344,11 +376,28 @@ mod tests {
         }
         assert_eq!(
             (b.outputs, b.doubles, b.hudless, b.resets),
-            (120, 60, 60, 1)
+            (118, 59, 60, 1)
         );
         assert!(!b.push(sample(61, Some(2)), sample(63, Some(2))));
         assert!(!b.push(sample(63, Some(2)), sample(64, Some(2))));
         assert_eq!(b.count, 0);
+    }
+
+    #[test]
+    fn no_generated_output_credit_across_a_loading_flip_or_focus_boundary() {
+        let mut b = Block::default();
+        let mut first = sample(1, Some(2));
+        first.tag.as_mut().unwrap().reset = false;
+        let mut skipped = sample(2, Some(2));
+        skipped.id = 3;
+        b.push(first, skipped);
+        let mut earlier = sample(3, Some(2));
+        earlier.id = 2;
+        b.push(skipped, earlier);
+        b.push(earlier, sample(4, Some(2)));
+        assert_eq!((b.ids, b.covered, b.outputs), (0, 0, 0));
+        b.push(sample(4, Some(2)), Sample { focused: false, ..sample(5, Some(2)) });
+        assert_eq!((b.ids, b.covered), (1, 0));
     }
 
     #[test]

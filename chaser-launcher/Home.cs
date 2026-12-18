@@ -119,6 +119,18 @@ namespace Chaser
         }
         void Change(string key,string value)
         {
+            if((key=="Adaptive" && value=="assist") || (key=="GpuTrial" && value!="off"))
+            {
+                var choice=draft.Copy();choice[key]=value;
+                if(Experiments.Reason(Gpu,choice)!="")
+                {
+                    var proposal=Experiments.Compatible(Gpu,choice,key);
+                    if(proposal==null)Tell(Metric(key,value),T(Experiments.GpuReason(Gpu,choice)));
+                    else Preview(proposal,Metric(key,value),T("trial."+value)+"\n\n"+T("fgAdjustHint"));
+                    if(draft[key]!=value)Render(true);
+                    return;
+                }
+            }
             if(key=="Upscaler" && value=="fsr")
             {
                 var proposal=draft.Copy();proposal[key]=value;

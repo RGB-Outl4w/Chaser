@@ -192,6 +192,7 @@ pub(crate) fn enabled() -> bool {
 static FIRST_DLSS: OnceLock<Instant> = OnceLock::new();
 
 pub(crate) fn dlss_ready() {
+    crate::host::audit::ready();
     if enabled() {
         FIRST_DLSS.get_or_init(Instant::now);
     }

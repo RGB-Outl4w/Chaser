@@ -1,5 +1,6 @@
 //! Allocation work since the previous slow submission or present. Driver
 //! calls can overlap on different workers. These are sums, not wall time.
+//! Owner timings can include an inner Uav/Upload sample. Never add them together.
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -7,7 +8,7 @@ use std::time::Instant;
 struct Work {
     count: u64,
     bytes: u64,
-    us: u64,
+    ns: u64,
     longest_us: u64,
     small: u64,
 }
@@ -21,10 +22,16 @@ pub(crate) enum Kind {
     Texture,
     Uav,
     Upload,
+    Constants,
+    MappedBudget,
+    CardBudget,
+    Arguments,
+    DetileReserve,
 }
 
-const NAMES: [&str; 7] = [
+const NAMES: [&str; Kind::DetileReserve as usize + 1] = [
     "scratch", "owned", "uploaded", "mirrored", "texture", "uav", "upload",
+    "constants", "mapped_budget", "card_budget", "arguments", "detile_reserve",
 ];
 static WORK: Mutex<Option<[Work; NAMES.len()]>> = Mutex::new(None);
 
@@ -44,13 +51,13 @@ pub(crate) fn sample(kind: Kind, bytes: u64) -> Option<Sample> {
 
 impl Drop for Sample {
     fn drop(&mut self) {
-        let us = self.start.elapsed().as_micros() as u64;
+        let ns = self.start.elapsed().as_nanos() as u64;
         let mut work = WORK.lock().unwrap_or_else(|e| e.into_inner());
         let w = &mut work.get_or_insert_with(Default::default)[self.kind as usize];
         w.count += 1;
         w.bytes += self.bytes;
-        w.us += us;
-        w.longest_us = w.longest_us.max(us);
+        w.ns += ns;
+        w.longest_us = w.longest_us.max(ns / 1000);
         w.small += u64::from(self.bytes == 65536);
     }
 }
@@ -63,7 +70,8 @@ pub(crate) fn flush(frame: u64, phase: &str) {
         return;
     };
     for (kind, w) in NAMES.into_iter().zip(work) {
-        if w.us >= 1000 || (kind == "scratch" && w.count > 0) {
+        let owner = matches!(kind, "scratch" | "constants" | "mapped_budget" | "card_budget" | "arguments" | "detile_reserve");
+        if w.ns >= 1_000_000 || (owner && w.count > 0) {
             tracing::info!(
                 frame,
                 phase,
@@ -71,7 +79,7 @@ pub(crate) fn flush(frame: u64, phase: &str) {
                 count = w.count,
                 kib = w.bytes / 1024,
                 small = w.small,
-                total_us = w.us,
+                total_us = w.ns / 1000,
                 longest_us = w.longest_us,
                 "Chaser allocation work"
             );

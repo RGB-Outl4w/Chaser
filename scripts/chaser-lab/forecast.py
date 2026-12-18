@@ -268,7 +268,7 @@ def evaluate(points, bases, plan, omit):
 
 def publish_report(log, report, points):
     """Only numeric aggregates go to Lab. Require a matching clean shutdown."""
-    if not re.fullmatch(r"\d{8}-\d{6}-\d{3}-chaser-Play\.log", log.name):
+    if not re.fullmatch(r"\d{8}-\d{6}-\d{3}-chaser(?:-portable)?-Play\.log", log.name):
         raise ValueError("expected an isolated Chaser play log")
     metadata = {}
     intervals = {}

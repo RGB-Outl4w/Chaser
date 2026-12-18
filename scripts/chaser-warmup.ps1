@@ -13,7 +13,10 @@ function Get-ChaserWarmKeys([string]$ProfileRoot, [hashtable]$ObserverSettings) 
             }
         }
     }
-    $recent = Get-ChildItem -LiteralPath "$ProfileRoot\logs" -Filter '*-chaser-Play.log' -File |
+    # Both development hosts can use this isolated cache. Collect at most
+    # eight sessions across the two exact names, including -Portable runs.
+    $recent = Get-ChildItem -LiteralPath "$ProfileRoot\logs" -Filter '*-Play.log' -File |
+        Where-Object { $_.Name -cmatch '-chaser(?:-portable)?-Play\.log\z' } |
         Sort-Object Name -Descending | Select-Object -First 8
     foreach ($previous in $recent) {
         try {

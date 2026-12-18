@@ -302,6 +302,15 @@ fn make_ready() -> Option<Ready> {
     })
 }
 
+// The runtime creates these ordinary GPU buffers in COMMON even when
+// requested in UAV state (debug message 1328). The first UAV access
+// promotes them. Acceleration structures need their own permanent state.
+const UAV_BUFFER_START: D3D12_RESOURCE_STATES = if cfg!(feature = "chaser") {
+    D3D12_RESOURCE_STATE_COMMON
+} else {
+    D3D12_RESOURCE_STATE_UNORDERED_ACCESS
+};
+
 /// The pool (in unordered access for good: it is written on some lists and read on others,
 /// on both queues, and no list knows at its recording what state another left it in; a buffer
 /// is promoted to it from the common state at its first use in a list) and its passes. The
@@ -316,7 +325,7 @@ fn make_copies(device: &ID3D12Device, size: u64) -> Option<Copies> {
     let sparse = if off() {
         None
     } else {
-        Sparse::new(size, POOL_CHUNK, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, Class::Positions)
+        Sparse::new(size, POOL_CHUNK, UAV_BUFFER_START, Class::Positions)
     };
     let pool = match &sparse {
         Some(s) => {
@@ -325,7 +334,7 @@ fn make_copies(device: &ID3D12Device, size: u64) -> Option<Copies> {
         }
         None => {
             crate::sparse::whole(Class::Positions);
-            buffer(size, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, WHAT)?
+            buffer(size, UAV_BUFFER_START, WHAT)?
         }
     };
     crate::host::name(&pool, || "host ray tracing: the positions' pool".into());
@@ -571,8 +580,7 @@ fn make_empty(host: &'static crate::host::Host, device: &ID3D12Device5) -> Optio
         D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,
         "ray tracing structure",
     )?;
-    let scratch =
-        buffer(info.ScratchDataSizeInBytes.max(256), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, "ray tracing scratch")?;
+    let scratch = buffer(info.ScratchDataSizeInBytes.max(256), UAV_BUFFER_START, "ray tracing scratch")?;
     crate::host::name(&structure, || "host ray tracing: the empty top level".into());
     let list = host.new_list().ok()?;
     let l4 = list.list.cast::<ID3D12GraphicsCommandList4>().ok()?;
@@ -3537,7 +3545,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     let mut written: Vec<ID3D12Resource> = Vec::new();
     let mut instances_prepared = InstanceBatch::default();
     if decoded > 0
-        && let Some(out) = buffer(decoded, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, "ray tracing decoded inputs")
+        && let Some(out) = buffer(decoded, UAV_BUFFER_START, "ray tracing decoded inputs")
     {
         // The decoders can read title shader writes, just like the builds.
         // SAFETY: an open list and a live buffer.
@@ -3614,7 +3622,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             // No room for its instance array: the top level gets no host structure.
             continue;
         };
-        let Some(out) = buffer(u64::from(job.count) * 64, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, "ray tracing instances")
+        let Some(out) = buffer(u64::from(job.count) * 64, UAV_BUFFER_START, "ray tracing instances")
         else {
             continue;
         };
@@ -3974,7 +3982,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     let scratch = if scratch_len == 0 {
         None
     } else {
-        let Some(scratch) = buffer(scratch_len, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, "ray tracing scratch") else {
+        let Some(scratch) = buffer(scratch_len, UAV_BUFFER_START, "ray tracing scratch") else {
             // The structures stay mapped but unbuilt this time: they are taken out.
             let mut m = map();
             for (_, k, _) in &descs {

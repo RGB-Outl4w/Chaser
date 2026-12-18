@@ -331,10 +331,10 @@ fn quick_weight(lists: &[This], threshold: u64) -> u64 {
 /// Plans the cuts of `lists` (the call's lists that run at once).
 #[cfg(test)]
 fn plan(lists: &[This]) -> Plan {
-    plan_with(lists, min_weight())
+    plan_with(lists, min_weight(), crate::queues::GRAPHICS)
 }
 
-fn plan_with(lists: &[This], threshold: u64) -> Plan {
+fn plan_with(lists: &[This], threshold: u64, _queue: usize) -> Plan {
     let n = lists.len();
     let mut seen = super::FastSet::<This>::default();
     if lists.iter().copied().filter(|list| !list.is_null()).any(|list| !seen.insert(list)) {
@@ -343,9 +343,9 @@ fn plan_with(lists: &[This], threshold: u64) -> Plan {
     }
     let hosts: Vec<Vec<&super::HostList>> = lists.iter().map(|&l| crate::list::host_lists_of(l)).collect();
     let counts: Vec<usize> = hosts.iter().map(Vec::len).collect();
-    let (written, by_copy) = {
+    let (written, by_copy, _in_flight) = {
         let line = super::line();
-        (line.written.clone(), line.by_copy.clone())
+        (line.written.clone(), line.by_copy.clone(), line.lists)
     };
     let sums: Vec<Summary> = lists.iter().zip(&hosts).map(|(&list, hosts)| {
         let mut summary = summary(hosts, Some((&written, &by_copy)));
@@ -355,6 +355,18 @@ fn plan_with(lists: &[This], threshold: u64) -> Plan {
         summary
     }).collect();
     let bounds = cut_bounds_with(&sums, parts(), threshold);
+    #[cfg(feature = "chaser")]
+    let bounds = {
+        let mut b = bounds;
+        if _queue == crate::queues::GRAPHICS && trial_enabled()
+            && let Some(trial) = crate::crossover::candidate()
+            && extend_prefix(&mut b, &sums, &counts, _in_flight)
+        {
+            trial.applied();
+            EXTENSIONS.fetch_add(1, Relaxed);
+        }
+        b
+    };
     Plan { bounds, hosts: counts, summaries: sums }
 }
 
@@ -410,6 +422,79 @@ fn cut_bounds_with(sums: &[Summary], groups: usize, threshold: u64) -> Vec<usize
     bounds
 }
 
+/// Join guest boundaries to the actual lists in the retirement ring. No
+/// addresses, and no new inspection when the recorder is inactive. A cut
+/// is evidence of planner eligibility only. It cannot authorize a split.
+#[cfg(feature = "chaser")]
+fn trace_plan(lists: &[This], plan: Option<&Plan>) {
+    if !super::retirement::active() {
+        return;
+    }
+    let mut prefix = Prefix::default();
+    let mut weight = 0;
+    for (i, &list) in lists.iter().enumerate() {
+        let group = plan.map_or(0, |p| p.bounds.partition_point(|&b| b <= i));
+        let hosts = crate::list::host_lists_of(list);
+        let first = hosts.first().map_or(0, |h| h.id());
+        let last = hosts.last().map_or(0, |h| h.id());
+        super::retirement::event("title", [
+            first, last, i as u64, lists.len() as u64, group as u64, hosts.len() as u64,
+        ]);
+        if let Some(plan) = plan
+            && plan.summaries.len() == lists.len()
+            && lists.len() <= 64
+        {
+            let at = i + 1;
+            let rest = &plan.summaries[at..];
+            prefix.take(&plan.summaries[i..at]);
+            weight += plan.summaries[i].weight;
+            let reason = rest_reason(&prefix, rest).unwrap_or(0) as u64;
+            super::retirement::event("cut", [
+                first, last, weight, reason, u64::from(plan.bounds.contains(&at)), at as u64,
+            ]);
+        }
+    }
+}
+
+// An existing split can leave one more list than the relay permits.
+// Try moving just one recording with no deferred steps into the preceding
+// group. This never introduces another Execute, fence or helper submission.
+// The depth snapshot is only a scheduling hint. Existing admission, dependency
+// and actual fence completion checks remain authoritative.
+#[cfg(feature = "chaser")]
+fn extend_prefix(bounds: &mut [usize], sums: &[Summary], hosts: &[usize], in_flight: usize) -> bool {
+    let [0, first, at, n] = bounds else { return false };
+    if *n != sums.len()
+        || *first >= *at
+        || *at >= n.saturating_sub(1)
+        || hosts.len() != *n
+        || in_flight < super::LATE_MOST / 2
+        || in_flight.saturating_add(*at) == super::LATE_MOST - 1
+        || sums[*at].weight != 1
+        || sums[*at].run
+        || hosts.iter().any(|&count| count != 1)
+    {
+        return false;
+    }
+    let next = *at + 1;
+    let mut prefix = Prefix::default();
+    prefix.take(&sums[..next]);
+    if rest_reason(&prefix, &sums[next..]).is_some() {
+        return false;
+    }
+    *at = next;
+    true
+}
+
+#[cfg(feature = "chaser")]
+static EXTENSIONS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(feature = "chaser")]
+fn trial_enabled() -> bool {
+    static TRIAL: OnceLock<bool> = OnceLock::new();
+    *TRIAL.get_or_init(|| std::env::var("CHASER_FLIGHT_PREFIX").as_deref() == Ok("1"))
+}
+
 /// The call this thread is sending, for the hooks in `Host::submit`.
 struct Call {
     mode: u8,
@@ -451,17 +536,23 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
     line_due();
     add(CALLS, 1);
     if lists.len() < 2 {
+        #[cfg(feature = "chaser")]
+        trace_plan(lists, None);
         add(SMALL, 1);
         return false;
     }
     let threshold = min_weight();
     if quick_weight(lists, threshold) < threshold {
+        #[cfg(feature = "chaser")]
+        trace_plan(lists, None);
         add(SMALL, 1);
         return false;
     }
     let planning = Instant::now();
     let mut submitted = Some(host.submitted.lock().unwrap_or_else(|e| e.into_inner()));
-    let plan = plan_with(lists, threshold);
+    let plan = plan_with(lists, threshold, queue);
+    #[cfg(feature = "chaser")]
+    trace_plan(lists, Some(&plan));
     add(PLAN_US, planning.elapsed().as_micros() as u64);
     let groups = plan.bounds.len() - 1;
     if groups == 1 {
@@ -671,6 +762,11 @@ fn line_due() {
         *shown = (total, frame, now.max(1));
         (d, frame.saturating_sub(since).max(1) as f64, secs)
     };
+    #[cfg(feature = "chaser")]
+    if trial_enabled() {
+        let extensions = EXTENSIONS.swap(0, Relaxed);
+        tracing::info!(frame, extensions, "Chaser existing prefix extensions");
+    }
     say(&d, frames, &format!("last {secs:.0} s"));
 }
 
@@ -717,6 +813,41 @@ fn say(d: &[u64; N], frames: f64, when: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "chaser")]
+    #[test]
+    fn one_more_list_only_extends_an_existing_safe_heavy_split() {
+        let mut sums = [90, 80, 1, 84, 55].map(|weight| Summary { weight, ..Summary::default() });
+        let mut hosts = [1; 5];
+        let baseline = cut_bounds(&sums, 3);
+        assert_eq!(baseline, [0, 1, 2, 5]);
+        let mut bounds = baseline.clone();
+        let limit = super::super::LATE_MOST;
+        assert!(!extend_prefix(&mut bounds, &sums, &hosts, limit / 2 - 1));
+        assert!(!extend_prefix(&mut bounds, &sums, &hosts, limit - 3));
+        assert!(!extend_prefix(&mut [0, 5], &sums, &hosts, 192));
+        assert!(!extend_prefix(&mut [0, 1, 4, 5], &sums, &hosts, 192));
+        hosts[1] = 2;
+        assert!(!extend_prefix(&mut bounds, &sums, &hosts, 192));
+        hosts[1] = 1;
+        sums[2].weight = 2;
+        assert!(!extend_prefix(&mut bounds, &sums, &hosts, 192));
+        sums[2].weight = 1;
+        sums[2].run = true;
+        assert!(!extend_prefix(&mut bounds, &sums, &hosts, 192));
+        sums[2].run = false;
+        sums[2].writes.push((1, 8, 24));
+        sums[3].reads.push((2, 23, 50, K_HOST));
+        assert!(!extend_prefix(&mut bounds, &sums, &hosts, 192));
+        sums[3].reads.clear();
+        sums[2].reads.push((1, 10, 20, K_HOST));
+        sums[4].title_writes.push((18, 19));
+        assert!(!extend_prefix(&mut bounds, &sums, &hosts, 192));
+        sums[4].title_writes.clear();
+        assert_eq!(bounds, baseline);
+        assert!(extend_prefix(&mut bounds, &sums, &hosts, 192));
+        assert_eq!(bounds, [0, 1, 3, 5]);
+    }
 
     #[test]
     fn only_heavy_batches_are_split_at_title_list_boundaries() {

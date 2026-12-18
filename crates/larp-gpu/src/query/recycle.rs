@@ -44,7 +44,20 @@ pub(super) fn take(index: usize) -> Option<Chunk> {
         }
         created
     };
-    if *ENABLED { IDLE.take(make) } else { make() }
+    if !*ENABLED {
+        return make();
+    }
+    let mut pooled = true;
+    let result = IDLE.take(|| {
+        pooled = false;
+        make()
+    });
+    if pooled {
+        // A prewarmed chunk counts only after a real request took it.
+        static FIRST: std::sync::Once = std::sync::Once::new();
+        FIRST.call_once(|| tracing::info!("Chaser query pool served a request"));
+    }
+    result
 }
 
 pub(super) fn release(chunks: &mut Vec<Chunk>) {

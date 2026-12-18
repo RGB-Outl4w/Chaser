@@ -43,6 +43,8 @@ pub(crate) mod startup;
 pub(super) mod observer;
 #[cfg(feature = "chaser")]
 pub(super) mod adaptive;
+#[cfg(feature = "chaser")]
+mod assist;
 /// Startup preload priority tiers for graphics pipelines kept resident in RAM.
 const TIER_NONE: u8 = 0;
 /// Previously drawn in an earlier session (`drawn-pipelines.txt`), bake, or cull.
@@ -808,6 +810,8 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
         if p.asked.load(Ordering::Relaxed) == u64::MAX {
             let frame = crate::frame::current();
             if p.asked.compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+                #[cfg(feature = "chaser")]
+                assist::first_demand(p, made.is_some());
                 if !p.computes() {
                     super::created::note_drawn(&p.key);
                 }
@@ -823,6 +827,8 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
     if p.asked.load(Ordering::Relaxed) == u64::MAX
         && p.asked.compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed).is_ok()
     {
+        #[cfg(feature = "chaser")]
+        assist::first_demand(p, false);
         if !p.computes() {
             super::created::note_drawn(&p.key);
         }
@@ -1018,6 +1024,10 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
         }
     }
     let waited = started.elapsed();
+    #[cfg(feature = "chaser")]
+    if waited >= Duration::from_millis(10) && waited < Duration::from_millis(50) {
+        assist::note_wait(p, waited.as_millis() as u64);
+    }
     #[cfg(feature = "chaser")]
     observer::variant(p, observer::Kind::Wait(frame, waited.as_micros() as u64));
     #[cfg(feature = "chaser")]
@@ -1844,6 +1854,8 @@ const MAKING: u8 = 3;
 const GRAPHICS_SCAN: usize = 256;
 
 struct Queue {
+    #[cfg(feature = "chaser")]
+    offer: Option<assist::Offer>,
     /// Compute pipelines, made ahead of the graphics variants: the slowest
     /// to make start with every worker free, not as the last few.
     compute_queued: VecDeque<Arc<Pending>>,
@@ -1867,6 +1879,8 @@ struct Queue {
 impl Queue {
     const fn new() -> Self {
         Self {
+            #[cfg(feature = "chaser")]
+            offer: None,
             compute_queued: VecDeque::new(),
             preload_drawn: VecDeque::new(),
             preload_shadows: VecDeque::new(),
@@ -2045,6 +2059,10 @@ fn next(worker: usize, steady: usize) -> Option<Arc<Pending>> {
         // workers to `in_world_worker_cap()` (2 on 6C/12T), while letting up to
         // `req_cap` (4 on 6C/12T) drain on-screen REQUESTED pipelines quickly.
         let popped = if bulk_building() || worker < cap {
+            #[cfg(feature = "chaser")]
+            if queue.offer.is_some() {
+                assist::claim(&mut queue);
+            }
             queue.pop(worker)
         } else if worker < req_cap {
             queue.pop_requested(worker)
@@ -2516,6 +2534,8 @@ fn workers() -> bool {
                         BUSY.fetch_add(1, Ordering::Relaxed);
                         p.make();
                         BUSY.fetch_sub(1, Ordering::Relaxed);
+                        #[cfg(feature = "chaser")]
+                        assist::worker_done(&p, began);
                         let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
                         WORKER_NS[0].fetch_add(ns(began - asked), Ordering::Relaxed);
                         WORKER_NS[1].fetch_add(ns(began.elapsed()), Ordering::Relaxed);

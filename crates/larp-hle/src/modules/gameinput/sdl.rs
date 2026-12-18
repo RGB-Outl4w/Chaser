@@ -486,6 +486,10 @@ impl Thread<'_> {
         let Some(listed) = self.api.gamepads() else {
             return;
         };
+        self.reconcile(listed);
+    }
+
+    fn reconcile(&mut self, listed: Vec<u32>) {
         for slot in 0..PADS {
             let Some(pad) = &self.pads[slot] else {
                 continue;
@@ -595,6 +599,18 @@ impl Thread<'_> {
                     if stop { 0 } else { RUMBLE_HOLD_MS },
                 )
             };
+            // Observe title-driven changes after SDL answers. A periodic
+            // resend is not a new request. Acceptance cannot prove sensation.
+            #[cfg(feature = "chaser")]
+            if super::trace_prompts() && asked[slot].is_some() {
+                let active = |(a, b): (u16, u16)| (a != 0, b != 0);
+                if active(speeds) != pad.rumble.map_or((false, false), |(s, _)| active(s)) {
+                    tracing::info!(
+                        frame = larp_gpu::frame::current(), slot, low, high, sent,
+                        "Chaser SDL rumble transition"
+                    );
+                }
+            }
             if !sent && !self.rumble_refused {
                 self.rumble_refused = true;
                 tracing::warn!(
@@ -617,6 +633,9 @@ impl Thread<'_> {
         unsafe { (self.api.quit)() };
     }
 }
+
+#[cfg(all(test, feature = "chaser"))]
+mod virtual_pad;
 
 /// The messages of this thread's windows: any window SDL made on it gets
 /// them here, as an app's event loop would give them.

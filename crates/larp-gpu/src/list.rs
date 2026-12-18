@@ -1191,6 +1191,11 @@ fn copy_owned(list: &crate::host::HostList, dst: u64, src: u64, len: u64) -> boo
     to.refresh(list, dst, len, crate::askwhy::Ask::sized(crate::askwhy::Who::CopyDest, len));
     to.gpu_writes(list, dst, len);
     let (at, into) = (from.offset(src), to.offset(dst));
+    #[cfg(feature = "chaser")]
+    {
+        from.audit_copy(&list.list, "owned", false, at, len);
+        to.audit_copy(&list.list, "owned", true, into, len);
+    }
     #[cfg(feature = "diagnostics")]
     if owned_side {
         crate::regions::on_card(dst as usize, src as usize, n);
@@ -1226,6 +1231,8 @@ fn copy_owned(list: &crate::host::HostList, dst: u64, src: u64, len: u64) -> boo
             list.list.CopyBufferRegion(&to.buffer, into, &from.buffer, at, len);
         }
     }
+    #[cfg(feature = "chaser")]
+    crate::copyback::readbacks::copied(&list.list, &to);
     crate::barriers::wait(list, crate::barriers::Wait::CopyAfter);
     true
 }
@@ -1497,6 +1504,8 @@ fn owned_footprint_source(
     // SAFETY: an open list; the range lies in the live copy (checked
     // above); `through` is fresh, so in the common state until this copy.
     unsafe {
+        #[cfg(feature = "chaser")]
+        shadow.audit_copy(&list.list, "through", false, at, bytes);
         list.list.CopyBufferRegion(&through, 0, &shadow.buffer, at, bytes);
         list.list.ResourceBarrier(&[crate::host::transition(
             &through,

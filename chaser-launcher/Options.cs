@@ -26,6 +26,13 @@ namespace Chaser
             field.IsEnabled=reason=="";
             var saved=bindings==null?store.Saved:Profiles.Map(store.Saved);
             string hint=reason==""?T("hint."+key):T(reason);
+            if(key=="GpuTrial" || key=="Adaptive")
+            {
+                string problem=Experiments.Reason(Gpu,draft);
+                if(problem!="" && current!="off")hint=T(problem);
+                else if(key=="GpuTrial" && current!="off")hint=T("trial."+current);
+                else if(current=="assist")hint=T("trial.assist");
+            }
             if(key=="Model" && reason=="" && Generation.OlderRtx(Gpu))hint=T("fgModelK");
             if(current!=saved.Get(key))hint+="   ·   "+T("was",Metric(key,saved.Get(key)));
             bool costly=(key=="Output" && draft["Output"].StartsWith("2560")) ||
@@ -193,6 +200,24 @@ namespace Chaser
                 return T(code>0 && code<=maximum?prefix+code:"statusUnknown");
             }
             string text="\n"+T("observedModes",mode("ReflexMode","reflexState",5),mode("HdrMode","hdrState",4));
+            if(row.ContainsKey("P95Us") && row.Number("Frames")>0)
+                text+="\n"+T("tailDetails",Num(row,"P95Us",1000),Num(row,"Over100"),Num(row,"Over250"),Num(row,"Longest40"));
+            int trial=row.Number("GpuTrial");
+            if(trial>0 && trial<Experiments.Modes.Length)
+                text+="\n"+Metric("GpuTrial",Experiments.Modes[trial])+" · "+T(row.On("TrialSeen")?"trialSeen":"trialMissing");
+            if(trial==4 && row.Number("CachePasses")>0)
+                text+="\n"+T("cachePassTime",Num(row,"CachePasses"),Num(row,"CacheWorkerMs"));
+            if(row.On("Queries"))
+                text+="\n"+T("option.Queries")+" · "+T(row.On("QueryServed")?"queryServed":"trialMissing");
+            if(row.On("VectorReverb"))
+                text+="\n"+T("option.VectorReverb")+" · "+mode("ReverbMode","reverbState",3);
+            if(row.On("Assist"))text+="\n"+T("value.assist")+" · "+mode("AssistCode","assistState",10);
+            if(row.On("Assist") && row.Number("AssistCode")==4 && row.Number("AssistResult")>0)
+            {
+                text+="\n"+T("assistCost",mode("AssistResult","assistResult",3),Num(row,"AssistWorkerUs",1000));
+                if(row.Number("AssistResult")==1)
+                    text+=" · "+(row.Number("AssistDemand")==0?T("assistNoRequest"):mode("AssistDemand","assistRequest",2));
+            }
             if(row.On("FsrRequested"))text+="\n"+T(row.On("FsrEvaluated")?"fsrShown":"fsrUnknown");
             if(row.On("FgRequested"))
             {
@@ -218,7 +243,7 @@ namespace Chaser
                 n("Pressure"),n("RenderW"),n("RenderH"),n("OutputW"),n("OutputH"),n("Cap"),n("MaxPrep"))
                 +(row.Number("MinFreeRam",-1)>=0 && row.Number("MinFreeCommit",-1)>=0 ?
                      "\n"+T("minFree",Num(row,"MinFreeRam"),Num(row,"MinFreeCommit")):"")
-                +"\n"+T(row.On("FgRequested")?"fgDisplayNA":"displayNA")+"\n"+T(row.On("Observer")?"observed":"fixed")+ModeReport(row)+Session.DeviceCodes(row)+
+                +"\n"+T(row.On("FgRequested")?"fgDisplayNA":"displayNA")+(row.On("Assist")?"":"\n"+T(row.On("Observer")?"observed":"fixed"))+ModeReport(row)+Session.DeviceCodes(row)+
                 (row.On("Unverified")?"\n"+T("notEvaluated"):"");
         }
         void ExportMetrics(IEnumerable<Bag> list)

@@ -1,4 +1,4 @@
-# Chaser 1.0.3 · Windows x64
+# Chaser 1.0.4 · Windows x64
 
 [Русская инструкция](README.ru.md) · [License](LICENSE.txt) · [Component notices](NOTICES.txt)
 
@@ -35,7 +35,7 @@ A new instance starts with separate saves. **Settings → Use Story data** conne
 
 ## Disk space
 
-GiB and MiB use powers of 1024. The installed player files take approximately 94 MiB. The game, driver caches and optional SDK are separate. The first successful file check created about **117 MiB** of cache before Play. Starting the game and stopping in the initial setup menus left about **482 MiB** of cache in total. A real Story installation used **3.25 GiB** including its older launcher build. The figures below describe one established instance and can grow as new areas load.
+GiB and MiB use powers of 1024. The extracted Windows package takes about 235 MiB including the optional graphics libraries. The game, driver caches and optional SDK are separate. The first successful file check created about **117 MiB** of cache before Play. Starting the game and stopping in the initial setup menus left about **482 MiB** of cache in total. A real Story installation used **3.25 GiB** including its older launcher build. The figures below describe one established instance and can grow as new areas load.
 
 | Location beside Chaser.exe | Contents | Measured size or allowance |
 |---|---|---|
@@ -74,9 +74,17 @@ For an upgrade, close both programs and copy the **contents** of the new player 
 
 On NVIDIA, the launcher checks the driver profile for `ChaserHost.exe`. If the larger shader heap is missing, the launcher offers **Apply stability fix**. You can decline and return to **Settings → NVIDIA stability**. Windows may ask for administrator approval for the profile command. Chaser reads the result back. A missing or unverifiable setting does not block Play.
 
-This workaround helped on one RTX 5060 after repeated DXGI device losses. It cannot prevent every crash. It persists outside the portable folder. To undo, restore your previous application profile or remove only the ChaserHost.exe association from the newly created `larp` profile using a driver profile editor. For an existing custom profile, restore the original value of setting `0x001ABC0F` (the workaround adds bit `0x40000000`). Leave global settings and other applications intact. For a repeat crash, note the exit code and any GetDeviceRemovedReason code in Performance.
+This workaround helped on one RTX 5060 after repeated DXGI device losses. It cannot prevent every crash. It persists outside the portable folder. To undo, restore your previous application profile or remove only the ChaserHost.exe association from the newly created `Chaser (ChaserHost.exe)` profile (`larp` in earlier versions) using a driver profile editor. For an existing custom profile, restore the original value of setting `0x001ABC0F` (the workaround adds bit `0x40000000`). Leave global settings and other applications intact. For a repeat crash, note the exit code and any GetDeviceRemovedReason code in Performance.
 
-Both options below are off by default in **Advanced → Experimental**.
+The options below are off by default in **Advanced → Experimental**. If an experiment needs different settings, review the proposed changes before accepting. **Undo** restores your previous selection before you save. After saving, switching the experiment off leaves the other settings in place. Changes apply on the next launch. Test one change at a time in the same scene with a warm cache.
+
+- **Chaser Adaptive** offers timing observation or **Pipeline assist**. Assist looks for graphics pipelines that blocked for 10–49 ms in two clean sessions with matching settings. It may queue one of them during an idle period on the next run. Busy queues, low memory or missing inputs cancel the attempt. The private cache keeps up to 64 identifiers and wait times. Assist requires selective startup, a cap of 30 FPS, Frame Generation off and the GPU experiment off.
+  **Performance** shows how long the worker took and whether the pipeline was ready at the first draw request. The game may never request a prepared pipeline. Worker time alone cannot tell you how much waiting the game avoided.
+- Under **GPU experiment**, **Early NVIDIA cache trim** adds three early passes over this process’s mapped NVIDIA shader cache. It may free RAM during loading. It preserves all cache files. Reloading pages can cost time. The reported duration is background work and may overlap rendering. This option also works with Frame Generation.
+- The other GPU experiments require a 30 FPS cap with Frame Generation off. The **Compact heaps** option uses smaller memory blocks on discrete cards under 10 GiB. **Reuse draw buffers** can reduce allocations but retain more memory. With **RT lifetime checks**, Chaser keeps resources alive until readers finish and rejects stale updates. This requires hardware ray tracing.
+- **Reuse occlusion queries** lets Chaser reuse query blocks after the GPU finishes with them. It can reduce allocations. Frame times varied in testing. **Performance** shows whether the pool supplied a block.
+- **Audio reverb (AVX2)** uses AVX2 and FMA for reverb. CPUs without both features keep the standard processing mode. Rounding can differ. Switch this off if the sound changes. After a normal exit, **Performance** shows whether any audio block used AVX2.
+- **Performance** reports observed activity and assist decisions separately from requested settings. Compare p95, p99, intervals of at least 100 and 250 ms, the longest run at or above 40 ms, VRAM and compile waits. These are native intervals and include loading. Keep a working native profile for recovery.
 
 - **Precompile all available pipelines** moves more compilation into loading. It can take several minutes and use several GiB of cache. The available set depends on your previous sessions. Some new variants can still stall. Switch off to resume selective startup without deleting the cache.
 
@@ -99,4 +107,4 @@ At launch, unavailable generation can be skipped explicitly. If FSR upscaling it
 
 ### Troubleshooting a crash
 
-Open **Details** at recovery or **Performance → Troubleshoot** on a failed session. Check the last stage, process exit, DirectX removal reason if reported, and memory samples. **Copy diagnostic report** copies fixed labels and numeric fields including adapter type and driver information where available. Review it before sharing. Nothing is uploaded. You can preview a retry without generation or restore a working profile. Experimental generation and FSR upscaling sessions never replace that backup.
+Open **Details** at recovery or **Performance → Troubleshoot** on a failed session. Check the last stage, process exit, DirectX removal reason if reported, and memory samples. **Copy diagnostic report** copies fixed labels and numeric fields including adapter type and driver information where available. Review it before sharing. Nothing is uploaded. You can preview a retry without generation or restore a working profile. Sessions using Frame Generation, FSR upscaling, Pipeline assist, a GPU experiment, occlusion query reuse or AVX2 reverb leave that backup intact.

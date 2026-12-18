@@ -13,7 +13,7 @@ from statistics import median
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-NAME = re.compile(r"(\d{8}-\d{6}-\d{3})-chaser-Play\.log")
+NAME = re.compile(r"(\d{8}-\d{6}-\d{3})-chaser(-portable)?-Play\.log")
 WINDOW = re.compile(r"times between presents over (\d+) frames: .*?median ([\d.]+), 95th percentile ([\d.]+), 99th ([\d.]+), longest ([\d.]+)")
 FIELDS = re.compile(r"\b(\w+)=(\d+)")
 SIZE = re.compile(r"\brender=(\d+x\d+)")
@@ -381,8 +381,8 @@ def forecast_summary(path, probe):
 
 
 def parse(path):
-    stamp = NAME.fullmatch(path.name)[1]
-    result = dict(id=stamp, windows=[], stalls=[], warm=None, size="", errors=0,
+    stamp, portable = NAME.fullmatch(path.name).groups()
+    result = dict(id=stamp, portable=bool(portable), windows=[], stalls=[], warm=None, size="", errors=0,
                   fg=None, warnings=0, end="Open / interrupted", gpu=None,
                   ram=None, writes=None, waits=0, dof=True, diagnostics=False, gpuTrend=[])
     stages = {}
@@ -1307,7 +1307,7 @@ def observer_horizons(path):
     return result
 
 
-RENDER_SETTINGS = ("fpsCap", "size", "output", "surface", "evaluated", "preset", "rt", "dof", "sharpen",
+RENDER_SETTINGS = ("portable", "fpsCap", "size", "output", "surface", "evaluated", "preset", "rt", "dof", "sharpen",
                 "mipBias", "negateJitter", "reflex", "submitAhead", "listThreads", "storageWorkers",
                 "streamOverride", "cacheLimits", "keptMipsMiB", "inflateMiB", "arenaMiB", "zlibRecycle",
                 "depthPaging", "pieceSkip", "rampCache", "heapIndex", "primeBinds", "earlyPriority", "largestFirst",
@@ -1429,7 +1429,7 @@ def build(root):
     site = root / "lab"
     site.mkdir(exist_ok=True, parents=True)
     records = []
-    for path in sorted((root / "logs").glob("*-chaser-Play.log"), reverse=True):
+    for path in sorted((root / "logs").glob("*-Play.log"), reverse=True):
         if not NAME.fullmatch(path.name):
             continue
         try:

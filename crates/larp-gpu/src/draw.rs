@@ -28,6 +28,10 @@ use crate::tablefill::Described;
 #[cfg(feature = "chaser")]
 pub(crate) mod eligibility;
 #[cfg(feature = "chaser")]
+mod lineage;
+#[cfg(feature = "chaser")]
+mod overlap;
+#[cfg(feature = "chaser")]
 pub(crate) mod temporal;
 
 /// A root argument as the title set it.
@@ -3959,7 +3963,20 @@ impl State {
             self.flush_replay(list);
         }
         if compute || crate::cardzones::draws_by_pipeline() {
-            crate::cardzones::mark(list, p.pso.as_raw() as u64, || crate::cardzones::pipeline(p));
+            let key = p.pso.as_raw() as u64;
+            // Keep the pipeline and its attachment size together. The same
+            // pipeline may serve several resolutions, even on one list.
+            #[cfg(feature = "chaser")]
+            let sized = !compute && crate::cardzones::target_sizes();
+            #[cfg(not(feature = "chaser"))]
+            let sized = false;
+            if sized {
+                crate::cardzones::mark(list, key ^ self.targets_key.rotate_left(19), || {
+                    format!("{} @ {}", crate::cardzones::pipeline(p), self.targets_name()).into()
+                });
+            } else {
+                crate::cardzones::mark(list, key, || crate::cardzones::pipeline(p));
+            }
         } else {
             crate::cardzones::mark(list, self.targets_key | 2, || self.targets_name());
         }
@@ -5085,6 +5102,8 @@ impl State {
         crate::passrec::after(list, recorded);
         #[cfg(feature = "diagnostics")]
         self.note_views(list, true, None);
+        #[cfg(feature = "chaser")]
+        self.note_chain(list, true, false);
         inc_dispatched();
     }
 
@@ -5906,6 +5925,8 @@ impl State {
             self.cells_after(list, cells);
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
+            #[cfg(feature = "chaser")]
+            self.note_chain(list, false, false);
             inc_drawn();
         }
         self.queried(list, ran);
@@ -7652,7 +7673,8 @@ impl State {
         // Zero-GS rectangle pipelines expand counts `3 -> 6` directly into a
         // triangle list without VB expansion; GS rectangle pipelines draw the
         // title's 3 vertices as they are; others fall back to CPU VB expansion.
-        let rect_mode = self.rect_mode();
+        let pipeline = crate::pipeline::peek_host_pipeline(self.pipeline as This);
+        let rect_mode = pipeline.map_or(crate::pipeline::host::RectMode::None, |p| p.rects);
         let cpu_rects = self.topology == RECTANGLES && rect_mode == crate::pipeline::host::RectMode::None;
         let expand_rects = self.topology == RECTANGLES && rect_mode == crate::pipeline::host::RectMode::ExpandTriangles;
         let ran = ready && (!cpu_rects || self.rectangles(list, vertices, first));
@@ -7683,17 +7705,33 @@ impl State {
             let recorded =
                 self.record_before(list, false, || format!("draw {count}x{instances} from {from} instance {first_instance}"));
             list.note_gpu_work();
+            #[cfg(feature = "chaser")]
+            let limit = if count == 6 && instances == 1 && pipeline.is_some_and(|p| p.writes_overlap) {
+                self.overlap_scissor()
+            } else {
+                None
+            };
+            #[cfg(feature = "chaser")]
+            if let Some(rect) = limit {
+                scissors(list, &[rect]);
+            }
             // SAFETY: an open list with everything set.
             unsafe {
                 list.list
                     .DrawInstanced(count, instances, from, first_instance)
             };
+            #[cfg(feature = "chaser")]
+            if limit.is_some() {
+                scissors(list, &self.scissors);
+            }
             #[cfg(feature = "diagnostics")]
             crate::passrec::after(list, recorded);
             #[cfg(feature = "diagnostics")]
             self.cells_after(list, cells);
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
+            #[cfg(feature = "chaser")]
+            self.note_chain(list, false, false);
             inc_drawn();
         }
         self.queried(list, ran);
@@ -7709,6 +7747,8 @@ impl State {
     /// the host pipeline's depth, stencil and blend state and the targets
     /// it drew into (diagnostics).
     pub(crate) fn queried(&self, list: &HostList, ran: bool) {
+        // Indirect draws also reach this hook. Record binding evidence only
+        // at the actual draw/dispatch sites to avoid counting them twice.
         if !list.queries().open() {
             return;
         }
@@ -7874,6 +7914,8 @@ impl State {
             self.cells_after(list, cells);
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
+            #[cfg(feature = "chaser")]
+            self.note_chain(list, false, false);
             inc_drawn();
         }
         self.queried(list, ran);
@@ -8165,6 +8207,8 @@ impl State {
         self.cells_after(list, cells);
         #[cfg(feature = "diagnostics")]
         self.note_views(list, kind == DISPATCH, Some(if parts.is_some() { None } else { Some((arguments, len)) }));
+        #[cfg(feature = "chaser")]
+        self.note_chain(list, kind == DISPATCH, true);
         if kind == DISPATCH {
             inc_dispatched();
         } else {

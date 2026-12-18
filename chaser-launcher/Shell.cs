@@ -18,9 +18,9 @@ using static Chaser.Design;
 
 [assembly: AssemblyTitle("Chaser")]
 [assembly: AssemblyProduct("Chaser")]
-[assembly: AssemblyVersion("1.0.3.0")]
-[assembly: AssemblyFileVersion("1.0.3.0")]
-[assembly: AssemblyInformationalVersion("1.0.3")]
+[assembly: AssemblyVersion("1.0.4.0")]
+[assembly: AssemblyFileVersion("1.0.4.0")]
+[assembly: AssemblyInformationalVersion("1.0.4")]
 
 namespace Chaser
 {
@@ -132,12 +132,7 @@ namespace Chaser
                 tick.Start();controller.Start();
                 if (File.Exists(store.Pending)) { failure="interrupted"; RecoverBindingFile(); }
                 await Scan(true);
-                if(nvState=="nvMissing" && failure=="" && !store.Global.On("NvidiaOffered"))
-                {
-                    await OfferProfile();
-                    store.Global["NvidiaOffered"]="1";
-                    store.SaveGlobal();
-                }
+                await CheckProfileOffer();
                 if(setup || store.Recovered) Navigate("Settings");
                 else if (failure!="") { Navigate("Settings"); Tell(T("recovery"),T(failure)+"\n\n"+T("recoverHint")); }
                 else if(problem=="badGame" || NeedsShaders) Navigate("Settings");

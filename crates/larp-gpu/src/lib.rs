@@ -110,6 +110,8 @@ pub mod reflex;
 #[cfg(feature = "chaser")]
 mod stages;
 #[cfg(feature = "chaser")]
+mod crossover;
+#[cfg(feature = "chaser")]
 pub use stages::watch_update;
 pub mod streamline;
 pub mod regions;

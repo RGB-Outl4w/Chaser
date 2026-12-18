@@ -164,7 +164,9 @@ fn run_writes(
                         len as u64,
                     )
                 };
-                shadow.gpu_writes(&list, start + offset as u64, len as u64);
+                #[cfg(feature = "chaser")]
+            super::copied(&list.list, shadow);
+            shadow.gpu_writes(&list, start + offset as u64, len as u64);
                 barriers::wait(&list, barriers::Wait::CopyAfter);
             }
             list.close();

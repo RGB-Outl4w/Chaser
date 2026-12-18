@@ -30,6 +30,10 @@ pub(crate) mod indirect_pool;
 mod relay;
 #[cfg(feature = "chaser")]
 pub(crate) mod retirement;
+#[cfg(feature = "chaser")]
+pub(crate) mod tiletrace;
+#[cfg(feature = "chaser")]
+pub(crate) mod audit;
 mod sweepfree;
 pub(crate) mod sendprep;
 
@@ -510,6 +514,15 @@ pub(crate) fn copy_line(frames: f64) {
     let mb = |v: u64| v as f64 / 1e6 / frames;
     let class = |k: CopyClass| (n(c[2 * k as usize]), mb(c[2 * k as usize + 1]));
     let [h, o, t, w] = [CopyClass::Heap, CopyClass::Object, CopyClass::Taken, CopyClass::Pieces].map(class);
+    #[cfg(feature = "chaser")]
+    if retirement::totals() {
+        tracing::info!(
+            end = crate::queue::presented(), frames = frames as u64,
+            fed_bytes = c[2 * CopyClass::Heap as usize + 1], lists = c[COPY_LIST_COUNT],
+            signals = c[COPY_SIGNAL_COUNT], dependencies = waits[0], queue_waits = waits[1],
+            "Chaser copy totals"
+        );
+    }
     tracing::debug!(
         "the copy queue per frame: copies sent (MB) of the fed graphics heap {:.1} ({:.2}), of buffer objects {:.1} \
          ({:.2}), of taken buffers {:.1} ({:.2}), of pieces {:.1} ({:.2}); {:.1} lists, {:.1} fence \
@@ -1781,11 +1794,10 @@ fn create() -> windows::core::Result<Host> {
     // And NVIDIA's Aftermath takes no device made before it was enabled.
     #[cfg(feature = "aftermath")]
     crate::aftermath::enable();
-    // And NVIDIA's driver applies this program's profile to the process,
-    // which has the shader heap setting from here on.
-    if !cfg!(feature = "chaser") || std::env::var("CHASER_PORTABLE").as_deref() != Ok("1") {
-        crate::nvprofile::apply();
-    }
+    // Chaser changes persistent settings only through the explicit nvprofile
+    // command, including when a developer starts the host without the launcher.
+    #[cfg(not(feature = "chaser"))]
+    crate::nvprofile::apply();
     // SAFETY: plain D3D12 object creation with valid descriptions.
     unsafe {
         // The debug layer under its switch, in every build: a fault that
@@ -1824,6 +1836,11 @@ fn create() -> windows::core::Result<Host> {
             {
                 dred.SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
                 dred.SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+                #[cfg(feature = "chaser")]
+                tracing::info!("Chaser DRED breadcrumbs and page fault reporting requested");
+            } else {
+                #[cfg(feature = "chaser")]
+                tracing::warn!("Chaser DRED requested but the settings interface is unavailable");
             }
         }
         let mut device: Option<ID3D12Device> = None;
@@ -1897,7 +1914,15 @@ fn create() -> windows::core::Result<Host> {
                 "NVIDIA float forms enabled (LARP_HOST_FLOAT: FMax/FMin, med3 clamp, legacy_mul)"
             );
         }
-        tracing::info!("host device: D3D12 device made");
+        #[cfg(feature = "chaser")]
+    if tiletrace::enabled() {
+        name(&queue, || "graphics".into());
+        name(&compute, || "compute".into());
+        name(&copy_queue, || "copy".into());
+        tracing::info!(graphics = queue.as_raw() as usize, compute = compute.as_raw() as usize,
+            copy = copy_queue.as_raw() as usize, "Chaser audit queues");
+    }
+    tracing::info!("host device: D3D12 device made");
         // Before anything else has a static sampler (larpcity/larp #1858 + #3431).
         crate::pipeline::samplers::prime(&device);
         Ok(Host {
@@ -3881,6 +3906,8 @@ struct Deferred {
     /// Host copies whose card buffer is the layer's that the list's commands
     /// read or write, each once, by pointer ([`HostList::hold_copy`]).
     copies_held: FastMap<usize, std::sync::Arc<crate::shadow::Shadow>>,
+    #[cfg(feature = "chaser")]
+    piece_writes: Vec<(usize, u64, u64)>,
     /// What else the list's commands need alive until it has run: a DLSS
     /// feature it evaluated (`crate::dlss`).
     held: Vec<Box<dyn std::any::Any + Send>>,
@@ -4003,6 +4030,8 @@ impl Deferred {
             kept,
             kept_ids,
             copies_held,
+            #[cfg(feature = "chaser")]
+            piece_writes,
             held,
             refreshed,
             textures,
@@ -4030,6 +4059,8 @@ impl Deferred {
         kept.reuse();
         kept_ids.reuse();
         copies_held.reuse();
+        #[cfg(feature = "chaser")]
+        piece_writes.clear();
         held.reuse();
         refreshed.reuse();
         textures.reuse();
@@ -6499,7 +6530,8 @@ fn late_line(frames: f64) {
     if !late() {
         return;
     }
-    let s: Vec<f64> = LATE_STATS.iter().map(|s| s.swap(0, Ordering::Relaxed) as f64 / frames).collect();
+    let counts = LATE_STATS.each_ref().map(|s| s.swap(0, Ordering::Relaxed));
+    let s = counts.map(|n| n as f64 / frames);
     tracing::debug!(
         "submissions sent ahead per frame: {:.1} in {:.1} settles, {:.1} ms waiting for the card in them; \
          settled for: a synchronous submission or present {:.1}, a wait for a memory value {:.1}, \
@@ -6527,6 +6559,13 @@ fn late_line(frames: f64) {
         let most = LAND_STATS[0].swap(0, Ordering::Relaxed);
         let longest = LAND_STATS[1].swap(0, Ordering::Relaxed) as f64 / 1000.0;
         let r = crate::queue::release_waited().map(|us| us as f64 / 1000.0 / frames);
+        #[cfg(feature = "chaser")]
+        if retirement::totals() {
+            tracing::info!(
+                end = crate::queue::presented(), frames = frames as u64,
+                peak_reset_ms = longest, release_ms_per_frame = ?r, "Chaser landing totals"
+            );
+        }
         tracing::debug!(
             "landed lists: at most {most} waiting at once for their reset, {longest:.2} ms the longest from a landing to its reset; \
              waiting to look at what queues hold, per frame: the title's queue calls {:.2} ms, its presents {:.2}, \
@@ -6539,7 +6578,19 @@ fn late_line(frames: f64) {
         );
     }
     {
-        let w: Vec<f64> = LATE_WAITED.iter().map(|w| w.swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames).collect();
+        let elapsed = LATE_WAITED.each_ref().map(|w| w.swap(0, Ordering::Relaxed));
+        let w = elapsed.map(|us| us as f64 / 1000.0 / frames);
+        #[cfg(feature = "chaser")]
+        if retirement::totals() {
+            // Counts are entered on block, time on resume. A wait can
+            // straddle reports. Compare the same complete windows.
+            tracing::info!(
+                end = crate::queue::presented(), frames = frames as u64,
+                ahead = counts[0], waits = counts[1], capacity = counts[WHY_MOST],
+                capacity_us = elapsed[WHY_MOST], other_us = elapsed.iter().sum::<u64>() - elapsed[WHY_MOST],
+                "Chaser relay totals"
+            );
+        }
         tracing::debug!(
             "of the waiting for the card in settles, per frame, by what settled: a synchronous submission or present {:.1} ms, \
              a wait for a memory value {:.1}, title memory changed under shader writes {:.1}, \
@@ -7752,6 +7803,13 @@ impl Host {
     /// and write (the upload buffers and the destinations) is the caller's
     /// to keep until then.
     pub(crate) fn copy_send<R: std::borrow::Borrow<ID3D12Resource>>(&self, number: u64, copies: &[CopyUp<R>]) {
+        self.upload_send(number, copies, false);
+    }
+
+    /// The graphics variant is restricted to page uploads from pieces_send.
+    /// Keep the mapping and the copy in FIFO order in both directions. The
+    /// small list and both buffers still retire against the submission.
+    fn upload_send<R: std::borrow::Borrow<ID3D12Resource>>(&self, number: u64, copies: &[CopyUp<R>], graphics: bool) {
         let _zone = larp_tracy::zone!("copy_send");
         if copies.is_empty() {
             return;
@@ -7761,27 +7819,64 @@ impl Host {
         if plan.is_empty() {
             return;
         }
-        let Some((lease, list)) = self.copy_list() else {
-            fail(format_args!("no list for the copy queue"));
+        let pair = if graphics {
+            assert!(copies.iter().all(|c| c.class == CopyClass::Pieces));
+            self.graphics_send(crate::queues::SEND_COPIES, |_| true);
+            self.small_list()
+        } else {
+            self.copy_list()
+        };
+        let Some((lease, list)) = pair else {
+            fail(format_args!("no list for the upload"));
         };
         let mut counts = [0; 2 * COPY_CLASSES];
+        #[cfg(feature = "chaser")]
+        let mut last_resource = 0;
         // SAFETY: the list's last submission finished; the caller keeps the
         // source and destination buffers alive until this one finishes.
         let sent = unsafe {
             crate::submitzones::host(|| -> windows::core::Result<()> {
                 plan.emit(upload, |index, at, offset, len| {
                     let copy = &copies[index];
+                    #[cfg(feature = "chaser")]
+                    if !graphics && copy.class == CopyClass::Pieces && (tiletrace::enabled() || tiletrace::ordered()) {
+                        let dst: &ID3D12Resource = copy.to.borrow();
+                        let raw = dst.as_raw() as usize;
+                        // All ranges of this list share a signal. Only the audit
+                        // needs each individual write.
+                        if raw != last_resource || tiletrace::enabled() {
+                            tiletrace::write(self, dst, number, at, len);
+                            last_resource = raw;
+                        }
+                    }
                     list.CopyBufferRegion(copy.to.borrow(), at, copy.from.borrow(), offset, len);
                     counts[2 * copy.class as usize] += 1;
                     counts[2 * copy.class as usize + 1] += len;
                 });
                 list.Close()?;
-                crate::residency::execute(&self.copy_queue, &[Some((*list).clone())]);
+                #[cfg(feature = "chaser")]
+                let check = (!graphics && counts[2 * CopyClass::Pieces as usize] != 0 && tiletrace::enabled())
+                    .then(|| tiletrace::sending(self));
+                let queue = if graphics { &self.queues[crate::queues::GRAPHICS] } else { &self.copy_queue };
+                crate::residency::execute(queue, &[Some((*list).clone())]);
+                #[cfg(feature = "chaser")]
+                if let Some(check) = check {
+                    tiletrace::sent(self, check, number);
+                }
                 Ok(())
             })
         };
         if let Err(e) = sent {
-            fail(format_args!("copies could not be sent on the copy queue ({e})"));
+            fail(format_args!("uploads could not be sent ({e})"));
+        }
+        if graphics {
+            keep_small(number, (lease, list), Vec::new());
+            #[cfg(feature = "chaser")]
+            if tiletrace::enabled() {
+                let i = 2 * CopyClass::Pieces as usize;
+                tracing::info!(number, ranges = counts[i], bytes = counts[i + 1], "Chaser graphics pieces");
+            }
+            return;
         }
         keep_copy(number, (lease, list));
         for (counter, count) in COPY_COUNTS.iter().zip(counts) {
@@ -7822,7 +7917,11 @@ impl Host {
     /// sends to the queue after it returns is behind the copies.
     fn behind_copies(&self, queue: usize) {
         self.signal_copies();
-        let value = self.copy_sent.load(Ordering::Acquire);
+        self.wait_copies(queue, self.copy_sent.load(Ordering::Acquire));
+    }
+
+    /// Under the submission lock, with the signal already on the COPY queue.
+    fn wait_copies(&self, queue: usize, value: u64) {
         let mut waited = self.copy_waited.lock().unwrap_or_else(|e| e.into_inner());
         if value <= waited[queue] {
             return;
@@ -7844,18 +7943,14 @@ impl Host {
         retirement::event("wait", [queue as u64, 2, value, 0, 0, 0]);
     }
 
-    /// Ahead of submission `number`'s lists and of everything else of it:
-    /// the pieces' bytes waiting to go up (`crate::pieces`), on the copy
-    /// queue, as the title's pager puts its page mappings on a copy queue of
-    /// its own that nothing orders against its other queues. Every host
-    /// submission from this one on goes behind them
-    /// ([`Host::behind_copies`]).
+    /// Upload the pending pieces before submission `number` reads them.
+    /// Each piece takes its reserved chunks before queuing the bytes, so
+    /// flushing the sparse mappings here covers every copy we just took.
     ///
-    /// A piece's memory is a chunk of a reserved buffer, mapped on the
-    /// graphics queue (`crate::sparse`): the mappings of every chunk taken
-    /// so far go out first here, which holds those of every copy taken (a
-    /// piece takes its chunks before its bytes are queued), and the copy
-    /// queue goes behind them ([`Host::copies_behind_tiles`]).
+    /// Chaser normally maps and uploads on the graphics queue. This orders
+    /// the upload against later remaps too. Compute submissions wait for
+    /// the graphics helpers through [`Host::sends_signal`]. The legacy COPY
+    /// path uses [`Host::copies_behind_tiles`] and [`Host::behind_copies`].
     fn pieces_send(&self, number: u64) {
         let _zone = larp_tracy::zone!("pieces_send");
         let copies = crate::pieces::take();
@@ -7863,8 +7958,14 @@ impl Host {
             return;
         }
         crate::sparse::send(self);
-        self.copies_behind_tiles();
-        self.copy_send(number, &copies);
+        #[cfg(feature = "chaser")]
+        let graphics = tiletrace::graphics();
+        #[cfg(not(feature = "chaser"))]
+        let graphics = false;
+        if !graphics {
+            self.copies_behind_tiles();
+        }
+        self.upload_send(number, &copies, graphics);
         crate::pieces::sent(&copies);
         // Until this submission has finished (it is counted started), whose
         // queue runs behind the copies: the upload memory, and the buffer
@@ -10122,7 +10223,12 @@ impl Host {
         }
         self.tiles_waited.store(value, Ordering::Relaxed);
         // SAFETY: a plain query.
-        if unsafe { self.tiles_fence.GetCompletedValue() } >= value {
+        let completed = unsafe { self.tiles_fence.GetCompletedValue() };
+        #[cfg(feature = "chaser")]
+        if tiletrace::enabled() {
+            tracing::info!(value, completed, explicit = completed < value, "Chaser mapping order");
+        }
+        if completed >= value {
             return;
         }
         // SAFETY: our queue and a fence of ours, at a value whose signal is
@@ -10640,9 +10746,8 @@ impl Host {
             self.heap_send(this_submission, prelude_sends.as_mut());
         }
         if !own {
-            // Drain any already-queued piece and owned buffer uploads early and
-            // signal the copy queue immediately so copy DMA overlaps submission prep
-            // (OceanDrive 58d4718b8b).
+            // Drain queued uploads early. Signal COPY work immediately
+            // so its DMA overlaps submission prep (OceanDrive 58d4718b8b).
             self.pieces_send(this_submission);
             if crate::shadow::owned_sends_waiting() {
                 self.small_send(this_submission, prelude_sends.as_mut());
@@ -10821,6 +10926,18 @@ impl Host {
                 // leave are the textures' from here.
                 list.layouts_submitted();
                 lists.push(Some((*list.list).clone()));
+                #[cfg(feature = "chaser")]
+                if crate::stages::delivery::probing() && crate::framewarp::observer::coverage::through_present(crate::frame::current()) {
+                    use crate::stages::delivery::links::alias;
+                    let views: Vec<_> = list.named.lock().unwrap_or_else(|e| e.into_inner()).values()
+                        .map(|n| (alias(n._copy.texture.as_raw() as usize), alias(std::sync::Arc::as_ptr(&n._copy) as usize),
+                                  n.write as u8, n.last, n.seen))
+                        .collect();
+                    if !views.is_empty() {
+                        tracing::info!(submission = this_submission, queue, list = list.id(), ordinal = i,
+                            views = ?views, "Chaser native list");
+                    }
+                }
                 #[cfg(feature = "chaser")]
                 if crate::stages::delivery::probing() && crate::framewarp::observer::coverage::watching(list.id()) {
                     let named = list.named.lock().unwrap_or_else(|e| e.into_inner());
@@ -11127,6 +11244,10 @@ impl Host {
                     }
                 }
                 let deferred = list.deferred();
+                #[cfg(feature = "chaser")]
+                if !deferred.piece_writes.is_empty() {
+                    tiletrace::published(queue, fence, &deferred.piece_writes);
+                }
                 backs.extend(deferred.backs.iter().filter_map(|&(_, at, [row, rows, pitch])| {
                     if row == 0 || rows == 0 {
                         return None;
@@ -11158,7 +11279,11 @@ impl Host {
                 layers: crate::cardzones::layers_sent(runs.len(), queue),
                 sent_at: crate::cardzones::sent_at(),
             };
-            sendprep::sent(&sent, runs.len());
+            #[cfg(feature = "chaser")]
+        if crate::stages::delivery::probing() && crate::framewarp::observer::coverage::through_present(crate::frame::current()) {
+            tracing::info!(submission = this_submission, queue, fence, "Chaser native signal");
+        }
+        sendprep::sent(&sent, runs.len());
             working(was_working);
             return Some((submitted, sent));
         }
@@ -12594,7 +12719,11 @@ impl HostList {
         self.mark_dirty(DIRTY_CARD_CONSTANTS | DIRTY_CARD_READS);
         let mut c = self.card_constants.lock().unwrap_or_else(|e| e.into_inner());
         if c.is_none() {
+            #[cfg(feature = "chaser")]
+            let measure = crate::stages::allocations::sample(crate::stages::allocations::Kind::Constants, SIZE);
             let buffer = host.uav_buffer(Pool::Bind, SIZE)?;
+            #[cfg(feature = "chaser")]
+            drop(measure);
             #[cfg(feature = "chaser")]
             crate::hostmem::bind::Owner::Constants.track(&buffer);
             name(&buffer, || "list constants on the card".into());
@@ -12634,6 +12763,8 @@ impl HostList {
                 Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
                 ..Default::default()
             }]);
+            #[cfg(feature = "chaser")]
+            shadow.audit_copy(&self.list, "constants", false, offset, len);
             self.list.CopyBufferRegion(buffer, at, &shadow.buffer, offset, len);
             self.list.ResourceBarrier(&[transition(buffer, D3D12_RESOURCE_STATE_COPY_DEST, constants)]);
             *readable = true;
@@ -13001,7 +13132,11 @@ impl HostList {
                 if let Some(mapped) = self.reuse_indirect() {
                     return Some(mapped);
                 }
+                #[cfg(feature = "chaser")]
+                let measure = crate::stages::allocations::sample(crate::stages::allocations::Kind::MappedBudget, 256);
                 let (b, d) = host()?.shared_buffer(Pool::Bind, 256)?;
+                #[cfg(feature = "chaser")]
+                drop(measure);
                 #[cfg(feature = "chaser")]
                 crate::hostmem::bind::Owner::Budget.track(&b);
                 Some((b, d as usize))
@@ -13060,7 +13195,11 @@ impl HostList {
     /// a card of its own each of them crosses the bus.
     fn make_card_budget(&self) -> Option<ID3D12Resource> {
         self.list.cast::<ID3D12GraphicsCommandList2>().ok()?;
+        #[cfg(feature = "chaser")]
+        let measure = crate::stages::allocations::sample(crate::stages::allocations::Kind::CardBudget, 256);
         let buffer = host()?.uav_buffer(Pool::Bind, 256)?;
+        #[cfg(feature = "chaser")]
+        drop(measure);
         #[cfg(feature = "chaser")]
         crate::hostmem::bind::Owner::Budget.track(&buffer);
         name(&buffer, || "indirect budget".to_owned());
@@ -13148,6 +13287,8 @@ impl HostList {
         // A piece of a heap of ours (`crate::heaps`): a clamp writes a place
         // of it before the execution it is for fetches there.
         let host = host()?;
+        #[cfg(feature = "chaser")]
+        let measure = crate::stages::allocations::sample(crate::stages::allocations::Kind::Arguments, alloc);
         let buffer = crate::heaps::buffer(
             &host.device,
             crate::heaps::Kind::Card,
@@ -13157,6 +13298,8 @@ impl HostList {
             D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
         )
         .or_else(|| host.uav_buffer(Pool::Bind, alloc))?;
+        #[cfg(feature = "chaser")]
+        drop(measure);
         #[cfg(feature = "chaser")]
         crate::hostmem::bind::Owner::Indirect.track(&buffer);
         name(&buffer, || format!("indirect arguments {alloc:#x}"));
@@ -14861,9 +15004,29 @@ impl Meter {
         let [back_ms, back_mb] = [0, 1].map(|i| {
             COPY_BACK[i].swap(0, Ordering::Relaxed) as f64 / [1e3, 1e6][i] / frames
         });
-        let dropped = crate::draw::take_dropped() as f64 / frames;
+        let dropped_count = crate::draw::take_dropped();
         self.plots.taken(&TAKEN_EACH_SECOND);
-        let indirect = crate::list::take_indirect() as f64 / frames;
+        let indirect_count = crate::list::take_indirect();
+        let dropped = dropped_count as f64 / frames;
+        let indirect = indirect_count as f64 / frames;
+        #[cfg(feature = "chaser")]
+        if retirement::totals() {
+            crate::crossover::report();
+            // Ordinary five-second logs round small drop counts to zero.
+            // Host elapsed time per frame. The GPU wait bucket includes
+            // relay waits, so it must not be added to the capacity time.
+            tracing::info!(
+                end = crate::queue::presented(), frames = frames as u64,
+                draws, prepare_ms = cpu, host_wait_ms = gpu, dropped_count, indirect_count,
+                "Chaser submission totals"
+            );
+        }
+        // The launcher needs actual reuse counts even without the lab's
+        // submission trace. The heap probe collects its own sample.
+        #[cfg(feature = "chaser")]
+        if !crate::heaps::trial::probe() {
+            indirect_pool::sample();
+        }
         let mesh_largest = MESH_GROUPS[0].swap(0, Ordering::Relaxed);
         let mesh_groups = MESH_GROUPS[1].swap(0, Ordering::Relaxed) as f64 / frames;
         let [spent, full] = [0, 1].map(|i| BUDGET_SPENT[i].swap(0, Ordering::Relaxed));
@@ -15387,6 +15550,15 @@ impl Host {
             // HUD/UI unwarped on top.
             #[cfg(feature = "chaser")]
             if crate::stages::delivery::probing() {
+                if crate::framewarp::observer::coverage::through_present(frame) {
+                    use crate::stages::delivery::links::alias;
+                    let hud: Vec<_> = over.iter().map(|plane| alias(plane.0.texture.as_raw() as usize)).collect();
+                    tracing::info!(frame, scene = alias(shown.texture.as_raw() as usize), hud = ?hud,
+                        wrapper = alias(std::ptr::from_ref(shown) as usize), ?size,
+                        graphics = self.fences[crate::queues::GRAPHICS].GetCompletedValue(),
+                        compute = self.fences[crate::queues::COMPUTE].GetCompletedValue(),
+                        "Chaser native composite");
+                }
                 crate::framewarp::observer::coverage::present(frame, size, shown);
             }
             let sl_warped = crate::dlssfg::take_streamline_warped();
@@ -15487,7 +15659,11 @@ impl Host {
                 }
                 let (sync_interval, flags) = present_params();
                 let present_t0 = std::time::Instant::now();
+                #[cfg(feature = "chaser")]
+                let begin = crate::stages::delivery::links::stamp();
                 let result = p.swap_chain.Present(sync_interval, flags);
+                #[cfg(feature = "chaser")]
+                let end = crate::stages::delivery::links::stamp();
                 presented(result);
                 let present_us = present_t0.elapsed().as_micros() as u64;
                 note_hitch_us(HITCH_PRESENT, present_us);
@@ -15498,7 +15674,15 @@ impl Host {
                     present_ahead(flown, air, called.elapsed());
                 }
                 #[cfg(feature = "chaser")]
-                p.delivery.present(frame, p.hwnd, &p.swap_chain, result.0 == 0, dlssfg_us, present_us);
+                if crate::stages::delivery::probing() && crate::framewarp::observer::coverage::through_present(frame) {
+                    use crate::stages::delivery::links::alias;
+                    tracing::info!(frame, submission = flown, source = alias(copy_src.as_raw() as usize),
+                        back = alias(back.as_raw() as usize), index, layers = over.len(), result = result.0,
+                        graphics = self.fences[crate::queues::GRAPHICS].GetCompletedValue(),
+                        retired = FINISHED.load(Ordering::Acquire), "Chaser native present");
+                }
+                #[cfg(feature = "chaser")]
+                p.delivery.present(frame, p.hwnd, &p.swap_chain, result.0 == 0, dlssfg_us, present_us, (begin, end));
             }
             p.meter.frame(p.hwnd);
             #[cfg(feature = "diagnostics")]
@@ -15509,11 +15693,15 @@ impl Host {
     }
 
     #[cfg(feature = "chaser")]
-    pub(crate) fn delivery_stats(&self) -> Option<(u64, Option<(u32, u32)>)> {
+    pub(crate) fn delivery_stats(&self) -> Option<(u64, Option<(u32, u32)>, Option<crate::stages::delivery::links::Media>)> {
         // Never queue the diagnostic behind a present or hold a swap-chain reference across resize.
         let guard = self.presenter.try_lock().ok()?;
         let p = guard.as_ref()?;
-        Some((p.delivery.frame()?, crate::stages::delivery::stats(&p.swap_chain)))
+        Some((
+            p.delivery.frame()?,
+            crate::stages::delivery::stats(&p.swap_chain),
+            crate::stages::delivery::links::media(&p.swap_chain),
+        ))
     }
 
     /// Graphics queue timestamp frequency in Hz for GPU timing passes (`framewarp`).
@@ -16378,6 +16566,8 @@ pub(crate) fn transition(
     before: D3D12_RESOURCE_STATES,
     after: D3D12_RESOURCE_STATES,
 ) -> D3D12_RESOURCE_BARRIER {
+    #[cfg(feature = "chaser")]
+    audit::legacy(resource, before, after);
     D3D12_RESOURCE_BARRIER {
         Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
         Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,

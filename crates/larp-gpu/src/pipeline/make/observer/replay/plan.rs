@@ -161,7 +161,7 @@ fn paired(rows: &[Entry<'_>]) -> Vec<(Layer, Key, u64)> {
 // never creates a host pipeline or reads a title image.
 pub fn observer_plan(dir: std::path::PathBuf, pairs: bool) -> std::io::Result<Vec<String>> {
     use crate::pipeline::created;
-    let waits = fs::read_to_string(dir.join("chaser-waits.txt"))?;
+    let waits = startup::read_list(fs::File::open(dir.join("chaser-waits.txt"))?, 16_384)?;
     let waits: HashMap<_, _> = waits
         .lines()
         .take(startup::MAX_SLOW)

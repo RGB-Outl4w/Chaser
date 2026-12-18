@@ -379,6 +379,15 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<Where> {
 /// The bytes a reserved texture of `desc` takes in tiles (as the host lays
 /// it out in 64 KiB tiles of undefined swizzle).
 fn tiled_size(host: &crate::host::Host, desc: &D3D12_RESOURCE_DESC) -> Option<u64> {
+    // Depth is already placed whole in tile_layout. Do not query a
+    // reserved layout for sizing when this format explicitly forbids it.
+    #[cfg(feature = "chaser")]
+    if (desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL).0 != 0
+        && crate::host::audit::tiled(&host.device, desc) == Some(false)
+    {
+        tracing::info!(format = desc.Format.0, "Chaser depth sizing uses placed layout");
+        return None;
+    }
     let desc = reserved_desc(desc);
     // SAFETY: a plain query on a live device.
     let info = unsafe { host.device.GetResourceAllocationInfo(0, &[desc]) };
@@ -409,6 +418,52 @@ unsafe impl Send for Mapping {}
 
 static MAPPINGS: Mutex<Vec<Mapping>> = Mutex::new(Vec::new());
 static MAPPINGS_DUE: AtomicBool = AtomicBool::new(false);
+
+// Count the tile ranges covered by in-flight references. They can alias the
+// same heap, so this is not a measurement of additional physical VRAM.
+#[cfg(feature = "chaser")]
+mod pending {
+    use super::{AtomicU64, Mapping, PAGE, Relaxed};
+
+    static LIVE: AtomicU64 = AtomicU64::new(0);
+    static PEAK: AtomicU64 = AtomicU64::new(0);
+
+    struct Batch {
+        _mappings: Vec<Mapping>,
+        bytes: u64,
+    }
+
+    impl Drop for Batch {
+        fn drop(&mut self) {
+            LIVE.fetch_sub(self.bytes, Relaxed);
+        }
+    }
+
+    pub(super) fn retire(mappings: Vec<Mapping>) {
+        let bytes = mappings.iter().map(|m| u64::from(m.tiles) * PAGE as u64).sum::<u64>();
+        let live = LIVE.fetch_add(bytes, Relaxed) + bytes;
+        let previous = PEAK.fetch_max(live, Relaxed);
+        if crate::host::tiletrace::enabled() || (live > previous && crate::host::retirement::totals()) {
+            tracing::info!(
+                through = crate::host::started(),
+                count = mappings.len(),
+                mapped_bytes = bytes,
+                pending_bytes = live,
+                peak_bytes = live.max(previous),
+                "Chaser retained alias mappings"
+            );
+        }
+        crate::host::retire(Batch { _mappings: mappings, bytes });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn counters() -> (u64, u64) {
+        (LIVE.load(Relaxed), PEAK.load(Relaxed))
+    }
+}
+
+#[cfg(all(test, feature = "chaser"))]
+pub(crate) use pending::counters as mapping_counters;
 
 /// The heap tiles `tiles` names, as ranges of tiles next to each other.
 fn ranges(tiles: &[u32]) -> Vec<(u32, u32)> {
@@ -485,6 +540,11 @@ pub(crate) fn send(host: &crate::host::Host) {
     // waits for both the tile mappings and any earlier graphics flights using
     // those physical tiles before copying into a newly mapped tiled buffer.
     host.geometry_tiles_sent();
+    // UpdateTileMappings does not retain its inputs. Keep the heap and
+    // reserved resource alive through the covering submission, even when
+    // the texture owner disappeared between map() and send().
+    #[cfg(feature = "chaser")]
+    pending::retire(mappings);
 }
 
 enum Why {

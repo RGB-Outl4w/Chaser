@@ -96,6 +96,27 @@ impl Default for GraphicsState {
 }
 
 impl GraphicsState {
+    /// The title pairs a full-resolution color view with the smaller scene depth
+    /// view for this pass. Only this combination has verified overlap-only writes.
+    #[cfg(feature = "chaser")]
+    fn writes_overlap(&self, shaders: &[Arc<Shader>]) -> bool {
+        let [vs, ps] = shaders else { return false };
+        vs.stage == "vertex"
+            && vs.hash == "5ec7617b0f7cb43c"
+            && ps.stage == "pixel"
+            && ps.hash == "813a7ead7f09ebd7"
+            && self.targets.NumRenderTargets == 1
+            && self.targets.RTFormats[0] == DXGI_FORMAT_R16G16B16A16_FLOAT
+            && self.depth_format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT
+            && self.depth.DepthEnable.as_bool()
+            && self.depth.DepthWriteMask == D3D12_DEPTH_WRITE_MASK_ALL
+            && self.depth.DepthFunc == D3D12_COMPARISON_FUNC_ALWAYS
+            && !self.depth_bounds
+            && !self.depth.StencilEnable.as_bool()
+            && !self.blend.RenderTarget[0].BlendEnable.as_bool()
+            && self.samples.Count == 1
+    }
+
     #[cfg(feature = "chaser")]
     pub(super) fn mask_settings(&self) -> (u32, u32) {
         (self.samples.Count.max(1), self.sample_mask)
@@ -753,6 +774,8 @@ pub(crate) struct HostPipeline {
     /// geometry stage (`rect_list_gs`), zero-GS vertex expansion
     /// (`ExpandTriangles`), or CPU fallback (`None`).
     pub(crate) rects: RectMode,
+    #[cfg(feature = "chaser")]
+    pub(crate) writes_overlap: bool,
     /// Its shaders, for reports of slow submissions.
     pub(crate) name: Arc<str>,
     /// Its depth, stencil, cull and blend state in short, for the frame
@@ -1186,6 +1209,8 @@ impl HostPipeline {
                 inputs: Arc::from([]),
                 input_ranges: [(0, 0); 32],
                 rects: RectMode::None,
+                #[cfg(feature = "chaser")]
+                writes_overlap: false,
                 state: String::new(),
                 samples: 1,
                 sample_mask: u32::MAX,
@@ -1267,6 +1292,8 @@ impl HostPipeline {
                 inputs: Arc::from([]),
                 input_ranges: [(0, 0); 32],
                 rects: RectMode::None,
+                #[cfg(feature = "chaser")]
+                writes_overlap: false,
                 state: String::new(),
                 samples: g.samples.Count.max(1),
                 sample_mask: g.sample_mask,
@@ -1425,6 +1452,8 @@ impl HostPipeline {
             slots: if zero_gs_rect { 0 } else { g.slots() },
             inputs,
             input_ranges,
+            #[cfg(feature = "chaser")]
+            writes_overlap: g.writes_overlap(shaders),
             rects: if zero_gs_rect {
                 RectMode::ExpandTriangles
             } else if rect_gs.is_some() {

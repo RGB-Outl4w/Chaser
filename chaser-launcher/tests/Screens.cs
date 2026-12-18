@@ -69,6 +69,23 @@ namespace Chaser
                 row["Incomplete"]="1";
                 Checks.Check(ModeReport(row).Contains(T("observerMissing")) && !ModeReport(row).Contains("120"),
                     code+" hides incomplete sample cost");
+                var assist=new Bag { ["ReflexMode"]="1", ["Assist"]="1", ["AssistCode"]="4",
+                    ["AssistResult"]="1", ["AssistWorkerUs"]="15000" };
+                Checks.Check(ModeReport(assist).Contains(T("assistNoRequest")) &&
+                    ModeReport(assist).Contains("15"),code+" worker duration without a draw");
+                assist["AssistDemand"]="1";
+                Checks.Check(ModeReport(assist).Contains(T("assistRequest1")),code+" ready at first draw");
+                assist["AssistResult"]="2";
+                Checks.Check(ModeReport(assist).Contains(T("assistResult2")) &&
+                    !ModeReport(assist).Contains(T("assistRequest1")),code+" released warmup cannot earn a hit");
+                var sound=new Bag { ["ReflexMode"]="1", ["VectorReverb"]="1", ["Queries"]="1", ["QueryServed"]="1" };
+                for(int state=1;state<=3;state++)
+                {
+                    sound["ReverbMode"]=state.ToString();
+                    string displayed=ModeReport(sound);
+                    Checks.Check(displayed.Contains(T("queryServed")) && displayed.Contains(T("reverbState"+state))
+                        && !displayed.Contains("reverbState"),code+" reverb processing and query activity "+state);
+                }
                 foreach(int width in new[]{1160,860,1490})
                 {
                     Width=width;Height=width==860?540:width==1490?880:728;Pump();
@@ -139,6 +156,24 @@ namespace Chaser
                             FindField(pane,Label("Upscaler")).SelectedIndex==0 && !modal,
                             code+" cancel FSR conversion keeps DLAA and restores selection");
                         Revert();Pump();
+                        Change("Generation","2x");Pump();
+                        Change("FullPrecompile","1");Pump();
+                        var selected=draft.Copy();
+                        foreach(bool accept in new[]{false,true})
+                        {
+                            bool offered=false;
+                            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
+                                if(dialog!=null){offered=true;dialog.DialogResult=accept;}
+                            }));
+                            FindField(pane,Label("Adaptive")).SelectedIndex=2;Pump();
+                            Checks.Check(offered && !modal && (accept ?
+                                draft.Get("Adaptive")=="assist" && !draft.On("FullPrecompile") && draft.Get("Generation")=="off" :
+                                draft.Same(selected) && FindField(pane,Label("Adaptive")).SelectedIndex==0),
+                                code+" assist preview "+(accept?"accept":"cancel"));
+                        }
+                        Revert();Pump();
+                        Checks.Check(draft.Same(selected),code+" undo restores generation and full preparation");
+                        draft=store.Saved.Copy();undo=null;Render(true);Pump();
                     }
                     foreach(string issue in new[]{"badGame","badShaders"})
                     {
@@ -209,6 +244,16 @@ namespace Chaser
             Checks.Check(Dirty && draft.On("FullPrecompile"),"enable full preparation in Advanced");
             Revert();Pump();
             Checks.Check(!Dirty && !draft.On("FullPrecompile"),"undo full preparation");
+            FindField(pane,Label("Adaptive")).SelectedIndex=2;Pump();
+            Checks.Check(Dirty && draft.Get("Adaptive")=="assist","explicit pipeline assist");
+            Revert();Pump();
+            FindField(pane,Label("GpuTrial")).SelectedIndex=2;Pump();
+            Checks.Check(Dirty && draft.Get("GpuTrial")=="indirect","explicit draw buffer reuse");
+            Revert();Pump();
+            FindField(pane,Label("GpuTrial")).SelectedIndex=4;Pump();
+            Checks.Check(Dirty && draft.Get("GpuTrial")=="dxcache","early cache maintenance is opt-in");
+            Revert();Pump();
+            Checks.Check(!Dirty && !Experiments.Active(draft),"experiments reverted");
             var scale=FindField(pane,Label("Upscaler"));
             scale.SelectedIndex=1;Pump();
             Checks.Check(Dirty && FindField(pane,Label("Model"))==null && status.Text==T("changed"),"inapplicable model disabled");

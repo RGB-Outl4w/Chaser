@@ -420,17 +420,42 @@ impl Pass {
         };
         let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
         let mut made: Option<ID3D12Resource> = None;
-        // SAFETY: plain creation of a texture; starts in UAV layout so DLSS can
-        // write directly into it before RCAS/CAS sharpens into the title's output.
-        let result = unsafe {
-            device.CreateCommittedResource(
-                &heap,
-                D3D12_HEAP_FLAG_NONE,
-                &made_desc,
-                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                None,
-                &mut made,
-            )
+        // Keep the scratch target in the same barrier model as record_from.
+        #[cfg(feature = "chaser")]
+        if let Ok(d) = device.cast::<ID3D12Device10>() {
+            let desc1 = D3D12_RESOURCE_DESC1 {
+                Dimension: made_desc.Dimension, Alignment: made_desc.Alignment,
+                Width: made_desc.Width, Height: made_desc.Height,
+                DepthOrArraySize: made_desc.DepthOrArraySize, MipLevels: made_desc.MipLevels,
+                Format: made_desc.Format, SampleDesc: made_desc.SampleDesc,
+                Layout: made_desc.Layout, Flags: made_desc.Flags, ..Default::default()
+            };
+            // SAFETY: the same plain UAV texture, with an explicit initial layout.
+            let result = unsafe {
+                d.CreateCommittedResource3(
+                    &heap, D3D12_HEAP_FLAG_NONE, &desc1, D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS,
+                    None, None::<&ID3D12ProtectedResourceSession>, None, &mut made,
+                )
+            };
+            if result.is_err() {
+                made = None;
+            }
+            tracing::info!(enhanced = made.is_some(), "Chaser sharpen target");
+        }
+        let result = if made.is_some() {
+            Ok(())
+        } else {
+            // SAFETY: legacy creation if enhanced layout creation is unavailable.
+            unsafe {
+                device.CreateCommittedResource(
+                    &heap,
+                    D3D12_HEAP_FLAG_NONE,
+                    &made_desc,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                    None,
+                    &mut made,
+                )
+            }
         };
         let made = match (result, made) {
             (Ok(()), Some(t)) => t,
@@ -439,6 +464,8 @@ impl Pass {
                 return None;
             }
         };
+        #[cfg(feature = "chaser")]
+        crate::host::name(&made, || "sharpen scratch".to_owned());
         crate::hostmem::committed(crate::hostmem::Pool::Sharpen, &heap, &made);
         MADE.fetch_add(1, Relaxed);
         tracing::info!(

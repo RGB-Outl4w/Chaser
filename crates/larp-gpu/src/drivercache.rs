@@ -19,6 +19,23 @@ fn switch() -> Option<(u64, bool)> {
     }
 }
 
+// Keep all five ordinary maintenance passes. An opted-in Chaser run can
+// also examine views mapped during initial loading at 12, 24 and 36 s.
+// The same worker remembers completed views for the full run.
+fn delays(every: u64, trim: bool, early: bool) -> (u32, impl Iterator<Item = u64>) {
+    let extra = if trim && early && every == 60 { 3 } else { 0 };
+    let schedule = (0..LOOKS + extra).map(move |i| {
+        if i < extra {
+            12
+        } else if i == extra {
+            every - 12 * u64::from(extra)
+        } else {
+            every
+        }
+    });
+    (extra, schedule)
+}
+
 /// Whether a mapped file is the driver's shader cache, by its path as the
 /// system gives it (`\Device\HarddiskVolumeN\...\NVIDIA\DXCache\x.nvph`).
 fn is_driver_cache(path: &str) -> bool {
@@ -100,8 +117,12 @@ fn run(every: u64, trim: bool) {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_IDLE);
     }
     let mut done: Vec<CacheView> = Vec::new();
-    for look in 1..=LOOKS {
-        std::thread::sleep(Duration::from_secs(every));
+    let early = cfg!(feature = "chaser")
+        && std::env::var("CHASER_EARLY_DXCACHE").as_deref() == Ok("1");
+    let (extra, schedule) = delays(every, trim, early);
+    let looks = LOOKS + extra;
+    for (look, delay) in (1..=looks).zip(schedule) {
+        std::thread::sleep(Duration::from_secs(delay));
         let t0 = Instant::now();
         let views = find();
         done.retain(|view| views.contains(view));
@@ -144,8 +165,17 @@ fn run(every: u64, trim: bool) {
             }
         }
         let mb = |b: u64| b >> 20;
+        if look <= extra && !fresh.is_empty() && skipped == 0 {
+            // Report the worker's elapsed time. Mapped bytes alone do not
+            // establish how many of those pages Windows actually reclaimed.
+            tracing::info!(
+                views = fresh.len(),
+                elapsed_ms = t0.elapsed().as_millis() as u64,
+                "Chaser early NVIDIA cache pass"
+            );
+        }
         tracing::info!(
-            "driver shader cache (LARP_DRIVER_CACHE_TRIM), look {look} of {LOOKS}: {} views of {} MB mapped; new views {} \
+            "driver shader cache (LARP_DRIVER_CACHE_TRIM), look {look} of {looks}: {} views of {} MB mapped; new views {} \
              {}; pieces skipped as the range was no longer that view {} (must be 0); {} ms",
             views.len(),
             mb(mapped),
@@ -498,6 +528,22 @@ fn take_out(view: &CacheView) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn early_checks_preserve_default_schedule_and_explicit_overrides() {
+        let (extra, schedule) = delays(60, true, true);
+        assert_eq!(extra, 3);
+        let times: Vec<_> = schedule.scan(0, |time, delay| {
+            *time += delay;
+            Some(*time)
+        }).collect();
+        assert_eq!(times, [12, 24, 36, 60, 120, 180, 240, 300]);
+        for (every, trim, early) in [(60, true, false), (60, false, true), (15, true, true)] {
+            let (extra, schedule) = delays(every, trim, early);
+            assert_eq!(extra, 0);
+            assert_eq!(schedule.collect::<Vec<_>>(), [every; LOOKS as usize]);
+        }
+    }
 
     #[cfg(feature = "chaser")]
     #[test]

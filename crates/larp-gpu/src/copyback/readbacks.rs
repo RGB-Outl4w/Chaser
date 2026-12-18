@@ -528,6 +528,19 @@ pub(super) fn copies(host: &Host, runs: &[&HostList], number: u64) -> Vec<Copy> 
     out
 }
 
+/// The readback tail can follow a title copy in one ExecuteCommandLists.
+/// A UAV barrier orders shader work but does not decay COPY_DEST.
+#[cfg(feature = "chaser")]
+pub(crate) fn copied(list: &ID3D12GraphicsCommandList, dst: &crate::shadow::Shadow) {
+    if dst.readback().is_some() {
+        use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST};
+        // SAFETY: the caller just recorded CopyBufferRegion into this live
+        // buffer. Return to COMMON before another copy uses it as a source.
+        let b = crate::host::transition(&dst.buffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
+        unsafe { list.ResourceBarrier(&[b]) };
+    }
+}
+
 /// Records `copies` on `list`, behind what the submission's shaders wrote.
 pub(super) fn record(list: &ID3D12GraphicsCommandList, copies: &[Copy]) {
     if copies.is_empty() {
@@ -540,6 +553,8 @@ pub(super) fn record(list: &ID3D12GraphicsCommandList, copies: &[Copy]) {
         list.ResourceBarrier(&[D3D12_RESOURCE_BARRIER { Type: D3D12_RESOURCE_BARRIER_TYPE_UAV, ..Default::default() }]);
         for c in copies {
             for &(from, to) in &c.ranges {
+                #[cfg(feature = "chaser")]
+                c.shadow.audit_copy(list, "readback", false, from as u64, (to - from) as u64);
                 list.CopyBufferRegion(&c.buffer, from as u64, &c.shadow.buffer, from as u64, (to - from) as u64);
             }
         }

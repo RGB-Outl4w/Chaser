@@ -125,6 +125,14 @@ fn on() -> bool {
     larp_tracy::ON || times()
 }
 
+/// Extra attribution in a GPU timing run only. The first attachment's
+/// allocation size is not necessarily the viewport or dispatch size.
+#[cfg(feature = "chaser")]
+pub(crate) fn target_sizes() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| times() && std::env::var("CHASER_TARGET_TIMINGS").as_deref() == Ok("1"))
+}
+
 /// Whether a draw is marked by its pipeline and not by its targets.
 #[inline(always)]
 pub(crate) fn draws_by_pipeline() -> bool {
@@ -991,8 +999,35 @@ pub(crate) fn report() {
         let ms = |ticks: u64| ticks as f64 * 1e3 / hz as f64;
         queues[queue] = (sums.values().map(|s| ms(s.ticks)).sum::<f64>() / frames, sums.len());
         let tag = ["", " (compute queue)"][queue];
+        #[cfg(feature = "chaser")]
+        if target_sizes() {
+            // Sum *all* exclusive marks before truncating to the forty heaviest.
+            // Report queue clocks independently. The gap report overlaps neither.
+            let mut buckets = std::collections::BTreeMap::new();
+            for (name, zone) in &sums {
+                let key = if let Some((_, size)) = name.split_once(" @ draws ") {
+                    size
+                } else if name.starts_with("compute ") {
+                    "dispatch"
+                } else if name.starts_with(DRAWS) {
+                    "draws without target size"
+                } else if name.starts_with("layer: ") {
+                    name
+                } else {
+                    "unclassified"
+                };
+                let group = buckets.entry(key).or_insert((0u64, 0u64));
+                group.0 += zone.ticks;
+                group.1 += zone.stretches as u64;
+            }
+            let totals: Vec<_> = buckets.into_iter().map(|(key, (ticks, stretches))| {
+                (key, (ms(ticks) * 1000.0 / frames).round() as u64, stretches)
+            }).collect();
+            tracing::info!(queue, frames, groups = ?totals, "Chaser target times (us/frame, total stretches)");
+        }
         for (name, s) in &sums {
             if let Some(programs) = name.strip_prefix(DRAWS) {
+                let programs = programs.split_once(" @ ").map_or(programs, |(programs, _)| programs);
                 let last = programs.rsplit(" + ").next().unwrap_or(programs);
                 *last_stage.entry(last.to_owned()).or_default() += ms(s.ticks) / frames;
             }

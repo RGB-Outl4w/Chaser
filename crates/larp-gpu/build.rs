@@ -26,6 +26,7 @@ fn main() {
     }
     if std::env::var_os("CARGO_FEATURE_CHASER").is_some() {
         build.define("CHASER_STREAM_PROBE", None);
+        build.define("CHASER_SMALL_MIP_CHECK", None);
     }
     build.compile("larp_d3d12ma");
 }

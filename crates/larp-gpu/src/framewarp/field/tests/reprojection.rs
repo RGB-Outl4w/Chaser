@@ -2,6 +2,8 @@
 use super::*;
 use windows::core::Interface;
 
+mod visibility;
+
 const W: usize = 1920;
 const H: usize = 1080;
 const SIZE_PX: [usize; 2] = [W, H];
@@ -200,28 +202,7 @@ fn gpu_gather() -> windows::core::Result<()> {
     if !crate::gpu_tests::isolated() {
         return Ok(());
     }
-    let device = nvidia_device()?;
-    let root = host::root_signature_from_params(
-        &device,
-        &[
-            host::root_param_constants(0, 20),
-            host::root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 0),
-            host::root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 0),
-        ],
-    )?;
-    let code = host::compile(GATHER, s!("main"), s!("cs_5_1"))?;
-    let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
-        pRootSignature: ManuallyDrop::new(Some(root.clone())),
-        CS: D3D12_SHADER_BYTECODE {
-            pShaderBytecode: code.as_ptr().cast(),
-            BytecodeLength: code.len(),
-        },
-        ..Default::default()
-    };
-    // SAFETY: root and bytecode live through pipeline creation.
-    let pso = unsafe { device.CreateComputePipelineState::<ID3D12PipelineState>(&desc) };
-    drop(ManuallyDrop::into_inner(desc.pRootSignature));
-    let pso = pso?;
+    let (device, root, pso) = kernel(GATHER)?;
     let view = test_view(POSITION, 0., 0.);
     for (yaw, pitch) in [
         (0.019, 0.011),
@@ -241,12 +222,86 @@ fn run(
     view: &View,
     target: &View,
 ) -> windows::core::Result<()> {
-    const N: u32 = 64;
     let pad @ [left, right, top, bottom] = extent(view, target, false).unwrap();
     let (width, height) = (W + left + right, H + top + bottom);
-    let bytes = (width * height * 4) as u64;
-    let image_bytes = (W * H * 4) as u64;
     let words = plan(view, target, false, pad).expect("synthetic scene has the requested coverage");
+    let mut input = vec![0.; width * height];
+    for (i, p) in input.iter_mut().enumerate() {
+        *p = scene(
+            (i % width) as f64 - left as f64,
+            (i / width) as f64 - top as f64,
+        ) as f32;
+    }
+    let (output, median, p95) = dispatch(device, root, pso, &words, &input, false)?;
+    let mut peak = 0f64;
+    let mut bad = 0;
+    for (i, &sample) in output.iter().enumerate() {
+        let (x, y) = (i % W, i / W);
+        let truth = composite(pixel(target, view, x, y), [x, y], SIZE_PX, f64::INFINITY);
+        let err = (sample as f64 - truth).abs();
+        peak = peak.max(err);
+        if !sample.is_finite() || sample < 0. || err > 0.001 {
+            if bad < 3 {
+                println!(
+                    "Chaser field mismatch at {x},{y} uv_px={:?} sample={sample} truth={truth}",
+                    pixel(target, view, x, y)
+                );
+            }
+            bad += 1;
+        }
+    }
+    println!(
+        "Chaser field gather pad={pad:?} extra={} bad={bad} peak={peak:.6} median_us={:.3} p95_us={:.3}",
+        width * height - W * H,
+        median,
+        p95
+    );
+    assert_eq!(bad, 0);
+    Ok(())
+}
+
+fn kernel(
+    shader: &str,
+) -> windows::core::Result<(ID3D12Device, ID3D12RootSignature, ID3D12PipelineState)> {
+    let device = nvidia_device()?;
+    let root = host::root_signature_from_params(
+        &device,
+        &[
+            host::root_param_constants(0, 20),
+            host::root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 0),
+            host::root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 0),
+        ],
+    )?;
+    let code = host::compile(shader, s!("main"), s!("cs_5_1"))?;
+    let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+        pRootSignature: ManuallyDrop::new(Some(root.clone())),
+        CS: D3D12_SHADER_BYTECODE {
+            pShaderBytecode: code.as_ptr().cast(),
+            BytecodeLength: code.len(),
+        },
+        ..Default::default()
+    };
+    // SAFETY: root and bytecode live through pipeline creation.
+    let pso = unsafe { device.CreateComputePipelineState::<ID3D12PipelineState>(&desc) };
+    drop(ManuallyDrop::into_inner(desc.pRootSignature));
+    let pso = pso?;
+    Ok((device, root, pso))
+}
+
+// Same GPU clock and fenced readback. The visibility test times all three
+// passes, including both synchronization barriers and the full-frame selection.
+fn dispatch(
+    device: &ID3D12Device,
+    root: &ID3D12RootSignature,
+    pso: &ID3D12PipelineState,
+    words: &[u32; 20],
+    input: &[f32],
+    visibility: bool,
+) -> windows::core::Result<(Vec<f32>, f64, f64)> {
+    const N: u32 = 64;
+    let bytes = std::mem::size_of_val(input) as u64;
+    let output_words = W * H + if visibility { 2 } else { 0 };
+    let image_bytes = (output_words * 4) as u64;
     let upload = buffer(
         device,
         bytes,
@@ -282,15 +337,7 @@ fn run(
     unsafe {
         let mut ptr = std::ptr::null_mut();
         upload.Map(0, Some(&D3D12_RANGE::default()), Some(&mut ptr))?;
-        for (i, p) in std::slice::from_raw_parts_mut(ptr.cast::<f32>(), width * height)
-            .iter_mut()
-            .enumerate()
-        {
-            *p = scene(
-                (i % width) as f64 - left as f64,
-                (i / width) as f64 - top as f64,
-            ) as f32;
-        }
+        std::ptr::copy_nonoverlapping(input.as_ptr(), ptr.cast::<f32>(), input.len());
         upload.Unmap(0, None);
         let kind = D3D12_COMMAND_LIST_TYPE_DIRECT;
         let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
@@ -325,6 +372,21 @@ fn run(
             list.SetComputeRoot32BitConstants(0, 20, words.as_ptr().cast(), 0);
             list.SetComputeRootShaderResourceView(1, src.GetGPUVirtualAddress());
             list.SetComputeRootUnorderedAccessView(2, output.GetGPUVirtualAddress());
+            if visibility {
+                // In this list the output is the only UAV. A global UAV
+                // barrier imposes order without changing its resource state.
+                let order = D3D12_RESOURCE_BARRIER {
+                    Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+                    ..Default::default()
+                };
+                list.SetComputeRoot32BitConstant(0, 0, 4);
+                list.Dispatch(1, 1, 1);
+                list.ResourceBarrier(std::slice::from_ref(&order));
+                list.SetComputeRoot32BitConstant(0, 1, 4);
+                list.Dispatch((W / 8) as u32, (H / 8) as u32, 1);
+                list.ResourceBarrier(std::slice::from_ref(&order));
+                list.SetComputeRoot32BitConstant(0, 2, 4);
+            }
             list.Dispatch((W / 8) as u32, (H / 8) as u32, 1);
             list.ResourceBarrier(&[transition(
                 &output,
@@ -360,34 +422,8 @@ fn run(
         let us = |i: usize| ticks[i] as f64 * 1e6 / hz;
         assert!(us(31) > 0.);
         rb.Map(0, None, Some(&mut ptr))?;
-        let mut peak = 0f64;
-        let mut bad = 0;
-        for (i, &sample) in std::slice::from_raw_parts(ptr.cast::<f32>(), W * H)
-            .iter()
-            .enumerate()
-        {
-            let (x, y) = (i % W, i / W);
-            let truth = composite(pixel(target, view, x, y), [x, y], SIZE_PX, f64::INFINITY);
-            let err = (sample as f64 - truth).abs();
-            peak = peak.max(err);
-            if !sample.is_finite() || sample < 0. || err > 0.001 {
-                if bad < 3 {
-                    println!(
-                        "Chaser field mismatch at {x},{y} uv_px={:?} sample={sample} truth={truth}",
-                        pixel(target, view, x, y)
-                    );
-                }
-                bad += 1;
-            }
-        }
+        let data = std::slice::from_raw_parts(ptr.cast::<f32>(), output_words).to_vec();
         rb.Unmap(0, Some(&D3D12_RANGE::default()));
-        println!(
-            "Chaser field gather pad={pad:?} extra={} bad={bad} peak={peak:.6} median_us={:.3} p95_us={:.3}",
-            width * height - W * H,
-            us(31),
-            us(60)
-        );
-        assert_eq!(bad, 0);
+        Ok((data, us(31), us(60)))
     }
-    Ok(())
 }

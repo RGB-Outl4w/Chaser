@@ -327,6 +327,43 @@ extern "C" int larp_d3d12ma_info_key_equal(const D3D12_RESOURCE_DESC* a, const D
     return key_of(a) == key_of(b) ? 1 : 0;
 }
 
+#ifdef CHASER_SMALL_MIP_CHECK
+// A rejected small alignment is never cached. Skip repeated invalid device queries
+// for known tile shapes (see D3D12MA's GetSmallAlignmentTileShape). The 64 KiB
+// limit is 16 whole 4 KiB tiles of mip zero, per slice for an array. BC tile
+// dimensions below are in texels, including the 4x4 compression block.
+static constexpr bool large_mip(D3D12_RESOURCE_DIMENSION dim, DXGI_FORMAT fmt, UINT64 w, UINT h, UINT depth) {
+    const bool volume = dim == D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+    if ((!volume && dim != D3D12_RESOURCE_DIMENSION_TEXTURE2D) || !w || !h || !depth) return false;
+    UINT x = 0, y = 0, z = 1;
+    if (!volume && ((fmt >= DXGI_FORMAT_BC1_TYPELESS && fmt <= DXGI_FORMAT_BC5_SNORM) ||
+                    (fmt >= DXGI_FORMAT_BC6H_TYPELESS && fmt <= DXGI_FORMAT_BC7_UNORM_SRGB))) {
+        const bool half = fmt <= DXGI_FORMAT_BC1_UNORM_SRGB ||
+                          (fmt >= DXGI_FORMAT_BC4_TYPELESS && fmt <= DXGI_FORMAT_BC4_SNORM);
+        x = half ? 128 : 64;
+        y = 64;
+    } else if (fmt == DXGI_FORMAT_R16_FLOAT) {
+        x = volume ? 16 : 64;
+        y = volume ? 16 : 32;
+        z = volume ? 8 : 1;
+    } else if (fmt == DXGI_FORMAT_R10G10B10A2_UNORM || fmt == DXGI_FORMAT_R8G8B8A8_UNORM) {
+        x = volume ? 16 : 32;
+        y = volume ? 8 : 32;
+        z = volume ? 8 : 1;
+    } else {
+        return false; // leave other formats to the device
+    }
+    const UINT64 rows = 1 + (h - 1) / y;
+    const UINT64 slabs = volume ? 1 + (depth - 1) / z : 1;
+    return 1 + (w - 1) / x > 16 / rows / slabs;
+}
+static_assert(!large_mip(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_BC1_UNORM, 512, 256, 32));
+static_assert(large_mip(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_BC1_UNORM, 4, 2048, 1));
+static_assert(large_mip(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_BC7_UNORM, 960, 128, 1));
+static_assert(!large_mip(D3D12_RESOURCE_DIMENSION_TEXTURE3D, DXGI_FORMAT_R16_FLOAT, 256, 16, 8));
+static_assert(large_mip(D3D12_RESOURCE_DIMENSION_TEXTURE3D, DXGI_FORMAT_R16_FLOAT, 256, 16, 9));
+#endif
+
 // What `desc` takes placed on 4 KiB, where that is allowed and is less than `whole` (what it takes
 // at the default alignment): `desc` then names that alignment, as the placed texture's description
 // must. Not for a target (the host allows those only the default) nor a texture of several samples.
@@ -338,6 +375,10 @@ static bool on_4k(Heaps* heaps, ID3D12Device* device, D3D12_RESOURCE_DESC* desc,
         desc->Layout != D3D12_TEXTURE_LAYOUT_UNKNOWN || desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ||
         (desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)))
         return false;
+#ifdef CHASER_SMALL_MIP_CHECK
+    if (large_mip(desc->Dimension, desc->Format, desc->Width, desc->Height, desc->DepthOrArraySize))
+        return false;
+#endif
     desc->Alignment = D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT;
     const D3D12_RESOURCE_ALLOCATION_INFO on = allocation_info(heaps, device, desc);
     if (on.SizeInBytes != UINT64_MAX && on.Alignment == D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT &&

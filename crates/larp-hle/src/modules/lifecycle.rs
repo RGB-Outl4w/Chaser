@@ -295,6 +295,8 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
     }
     let constrain = pending(&CONSTRAINTS);
     let suspend = pending(&ROUTINES);
+    #[cfg(feature = "chaser")]
+    super::dsp::conv::report();
     let trace = cfg!(feature = "chaser")
         && why == "window closed"
         && std::env::var("CHASER_TRACE_SUSPEND").as_deref() == Ok("1");

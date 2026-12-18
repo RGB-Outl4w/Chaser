@@ -252,6 +252,13 @@ pub(crate) fn probe_view_limit() {
     ONCE.call_once(|| {
         let Some(host) = host() else { return };
         let fits = |count: u32| {
+            #[cfg(feature = "chaser")]
+            if let Some(max) = crate::host::audit::view_limit(&host.device)
+                && max < count
+            {
+                tracing::info!(max, count, "Chaser view probe exceeds reported capacity");
+                return false;
+            }
             // SAFETY: plain heap creation; the heap is released at once.
             let made: windows::core::Result<ID3D12DescriptorHeap> = unsafe {
                 host.device

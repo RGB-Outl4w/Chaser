@@ -2148,6 +2148,25 @@ impl Shadow {
         self.watched.load(Ordering::Relaxed) == NOT_WATCHED
     }
 
+    #[cfg(feature = "chaser")]
+    pub(crate) fn audit_copy(
+        &self,
+        list: &impl windows::core::Interface,
+        site: &'static str,
+        write: bool,
+        offset: u64,
+        bytes: u64,
+    ) {
+        if self.owned && crate::host::audit::active() == Some(self.len) {
+            tracing::info!(
+                frame = crate::frame::current(),
+                list = list.as_raw() as usize,
+                raw = windows::core::Interface::as_raw(&self.buffer) as usize,
+                site, write, offset, bytes, "Chaser API copy"
+            );
+        }
+    }
+
     /// The copy's own number (see the field).
     #[allow(dead_code)]
     pub(crate) fn id(&self) -> u64 {
@@ -2683,6 +2702,10 @@ impl Shadow {
         // readback object it is copied back behind the submission.
         if self.owned {
             if self.pieces {
+                #[cfg(feature = "chaser")]
+                if let Some(at) = self.offset_in(address) {
+                    crate::host::tiletrace::declared(list, &self.buffer, at, len);
+                }
                 crate::pieces::gpu_written(address, len);
             }
             list.hold_copy(self);

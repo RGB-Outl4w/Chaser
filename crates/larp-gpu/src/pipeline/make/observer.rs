@@ -383,14 +383,16 @@ pub(super) fn variant(p: &Pending, kind: Kind) {
     }
 }
 
-pub(super) fn retry_sample(flags: u16, previous: &mut u64) {
+pub(super) fn retry_sample(flags: u16, previous: &mut u64) -> bool {
     if let Some(r) = RECORDER.get()
         && let Some(trace) = &r.retry
     {
         let cap = crate::host::retirement::capacity_veto(previous);
         pairs::event(None, Edge::Present, u64::from(flags) | (u64::from(cap) << 16));
         trace.record(r.epoch.elapsed().as_micros() as u64 + 1, flags, cap);
+        return flags == 0 && !cap;
     }
+    false
 }
 
 mod replay;

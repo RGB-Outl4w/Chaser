@@ -1930,6 +1930,18 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             if let Some((src, strength, mode)) = sharpen_src {
                 crate::sharpen::record_from(list, state, &src, out, hdr, strength, mode);
             }
+            #[cfg(feature = "chaser")]
+            if crate::stages::delivery::probing()
+                && crate::framewarp::observer::coverage::chain(crate::frame::current())
+            {
+                use crate::stages::delivery::links::alias;
+                tracing::info!(
+                    list = list.id(), dispatch,
+                    color = alias(color as usize), depth = alias(depth as usize),
+                    vectors = alias(vectors as usize), evaluated = alias(dlss_out as usize),
+                    final_output = alias(out as usize), "Chaser native evaluation"
+                );
+            }
             // The frame's depth, motion vectors and camera, for the frame
             // generated at its present.
             crate::dlssfg::dispatched(

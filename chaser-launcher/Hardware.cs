@@ -130,6 +130,7 @@ namespace Chaser
         {
             var next=profile.Copy();
             if(gpu.Dxr<11)next["Ray"]="off";
+            if(Experiments.GpuReason(gpu,next)!="")next["GpuTrial"]="off";
             if(!gpu.Rtx)
             {
                 next["Reflex"]="off";
@@ -148,6 +149,8 @@ namespace Chaser
             if (b.Get("Ray")=="hardware" && g.Dxr<11) return "noRt";
             if (b.On("Hdr") && !Hdr.Contains(Display)) return "noHdr";
             if (b.Number("Card")>0 && (g.Uma!=0 || g.Vram<b.Number("Card")*Space.MiB)) return "cardLimit";
+            string experiment=Experiments.Reason(g,b);
+            if (experiment!="") return experiment;
             if (AvailableRam<0 || Commit<0) return "unknownRam";
             if (AvailableRam<5100*Space.MiB || Commit<9200*Space.MiB) return "lowRam";
             return "";

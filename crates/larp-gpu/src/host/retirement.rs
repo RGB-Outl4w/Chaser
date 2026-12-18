@@ -7,6 +7,13 @@ use std::sync::{
 };
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
+// Use the existing periodic totals even on runs without per-event clocks
+// and per-frame memory probes. This switch adds no code to relay_wait.
+pub(crate) fn totals() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("CHASER_QUEUE_TOTALS").as_deref() == Ok("1"))
+}
+
 // High bits count entries, low bits count currently sleeping submitters.
 // A sample must veto both an open wait and a wait wholly between presents.
 static CAPACITY: AtomicU64 = AtomicU64::new(0);
@@ -45,6 +52,7 @@ struct Event {
 struct Trace {
     file: std::path::PathBuf,
     hz: u64,
+    first: u64,
     events: Box<[Mutex<Event>]>,
     next: AtomicU64,
     cutoff: AtomicU64,
@@ -75,6 +83,7 @@ pub(super) fn init() {
     TRACE.get_or_init(|| Trace {
         file: file.into(),
         hz: hz as u64,
+        first: std::env::var("CHASER_RETIRE_FIRST").ok().and_then(|v| v.parse().ok()).unwrap_or(1500),
         events: (0..N).map(|_| Mutex::default()).collect(),
         next: AtomicU64::new(0),
         cutoff: AtomicU64::new(u64::MAX),
@@ -160,9 +169,9 @@ pub(super) fn waited(us: u64) {
     }
     let frame = crate::frame::current();
     event("duration", [frame, us, 0, 0, 0, 0]);
-    if frame >= 1500
-        && us >= 6000
+    if us >= 6000
         && let Some(t) = TRACE.get()
+        && frame >= t.first
     {
         let _ = t
             .cutoff

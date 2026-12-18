@@ -79,6 +79,8 @@ fn output_buffer(
     bytes: u64,
     make: impl FnOnce(u64) -> Option<ID3D12Resource>,
 ) -> Option<(ID3D12Resource, u64, Arc<Scratch<ID3D12Resource>>)> {
+    #[cfg(feature = "chaser")]
+    let _work = crate::stages::allocations::sample(crate::stages::allocations::Kind::DetileReserve, bytes);
     output_buffer_in(&SCRATCH, bytes, make)
 }
 

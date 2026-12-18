@@ -99,9 +99,23 @@ namespace Chaser
             int runs=0;
             Check(NvidiaProfile.Apply(()=>"nvActive",admin=>++runs)=="nvActive" && runs==0,"active NVIDIA profile untouched");
             Check(NvidiaProfile.Apply(()=>"nvUnknown",admin=>++runs)=="nvUnknown" && runs==0,"unknown profile untouched");
+            Check(NvidiaProfile.CanConfigure(false,0) && NvidiaProfile.CanConfigure(true,1) &&
+                !NvidiaProfile.CanConfigure(true,0) && !NvidiaProfile.CanConfigure(false,1) &&
+                !NvidiaProfile.CanConfigure(true,2),"driver offer matches the single-application write guard");
             Check(NvidiaProfile.Apply(()=>runs==2?"nvActive":"nvMissing",admin=>{runs++;return admin?0:2;})=="nvActive" && runs==2,"permission retry and readback");
             runs=0;
             Check(NvidiaProfile.Apply(()=>"nvMissing",admin=>{runs++;return 0;})=="nvMissing" && runs==1,"do not trust command success alone");
+            var nvPrefs=new Bag();
+            Check(NvidiaProfile.ShouldOffer(nvPrefs,"nvMissing",()=>0),"new install offers the fix");
+            nvPrefs["NvidiaOffered"]="1";
+            Check(!NvidiaProfile.ShouldOffer(nvPrefs,"nvMissing",()=>2) &&
+                NvidiaProfile.ShouldOffer(nvPrefs,"nvMissing",()=>1),"upgrade distinguishes lost setting from previous refusal");
+            nvPrefs["NvLastActive"]="0";
+            Check(!NvidiaProfile.ShouldOffer(nvPrefs,"nvMissing",()=>1),"refusal overrides older verified history");
+            nvPrefs["NvLastActive"]="1";
+            Check(NvidiaProfile.ShouldOffer(nvPrefs,"nvMissing",()=>0) &&
+                !NvidiaProfile.ShouldOffer(nvPrefs,"nvActive",()=>0) &&
+                !NvidiaProfile.ShouldOffer(nvPrefs,"nvUnknown",()=>0),"only a verified missing setting warrants a repeat prompt");
             Console.WriteLine("Driver readback "+NvidiaProfile.State());
             var staging=Path.Combine(Output,"cancel-"+Files.Id());
             var invalid=Path.Combine(Output,"invalid-"+Files.Id()+".bin");
@@ -299,6 +313,7 @@ namespace Chaser
             Environment.SetEnvironmentVariable("LARP_LAZY_PIPELINES","0");
             var info=Runtime.Plan(s,g,m,true);var e=info.EnvironmentVariables;
             Check(e["LARP_LAZY_PIPELINES"]=="1","selective startup by default");
+            VerifyExperiments(g,igpu);
             s.Saved["FullPrecompile"]="1";
             var full=Runtime.Plan(s,g,new Session(),true).EnvironmentVariables;
             Check(full["LARP_LAZY_PIPELINES"]=="0" && full["LARP_WAIT_PIPELINES"]=="1" &&

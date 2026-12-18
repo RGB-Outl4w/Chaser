@@ -45,6 +45,40 @@ def waits(rows):
             block = resume = None
 
 
+def boundaries(rows, ids):
+    """Match only complete, unambiguous title spans in actual retirement order."""
+    titles = {}
+    cuts = {}
+    for e in rows:
+        first, last = e.data[:2]
+        if first and e.kind in ("title", "cut"):
+            table = titles if e.kind == "title" else cuts
+            table[first] = e.data if first not in table else None
+    if not ids or len(ids) != len(set(ids)):
+        return []
+    at, matches = 0, []
+    while at < len(ids):
+        row = titles.get(ids[at])
+        if not row:
+            return []
+        first, last, index, length, group, count = row
+        at += count
+        if not count or at > len(ids) or ids[at - 1] != last or index >= length:
+            return []
+        if matches:
+            prev = matches[-1]
+            # Report-only flights contain multiple proposed groups.
+            expected = prev["group"] + int(prev.get("selected", False))
+            if index != prev["index"] + 1 or length != prev["length"] or group != expected:
+                return []
+        cut = cuts.get(first)
+        item = dict(index=index, length=length, group=group, through=at)
+        if cut and cut[1] == last and cut[5] == index + 1 and group:
+            item.update(weight=cut[2], veto=cut[3], selected=bool(cut[4]))
+        matches.append(item)
+    return matches
+
+
 def describe(hz, rows, wait):
     i, j, frame, total = wait
     block, resume = rows[i], rows[j]
@@ -104,7 +138,8 @@ def describe(hz, rows, wait):
         flights.append(dict(id=fid, queue=queue, fence=fence, signal=us(signal.tick),
                             commands=commands, previous_signal_known=bool(previous),
                             enqueue=us(enqueue.tick), retire=us(e.tick), lists=ids,
-                            submission=submission, gpu=spans))
+                            submission=submission, gpu=spans,
+                      titles=boundaries(rows[:j], ids)))
         need -= max(1, weight)
         if need <= 0 and gate is None:
             gate = fid

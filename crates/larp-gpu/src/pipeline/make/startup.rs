@@ -161,8 +161,21 @@ pub fn warm_start() {
     );
 }
 
+// A key count only bounds work after parsing. Also bound the bytes read
+// from a damaged cache, including a file growing while we read it.
+pub(super) fn read_list(input: impl std::io::Read, limit: u64) -> std::io::Result<String> {
+    use std::io::{Error, ErrorKind, Read};
+    let mut text = String::new();
+    input.take(limit + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > limit {
+        return Err(Error::new(ErrorKind::InvalidData, "oversized pipeline list"));
+    }
+    Ok(text)
+}
+
 pub(super) fn previous_keys(dir: &std::path::Path) -> HashSet<String> {
-    keys(&fs::read_to_string(dir.join(FILE)).unwrap_or_default(), MAX_KEYS)
+    let text = fs::File::open(dir.join(FILE)).and_then(|f| read_list(f, 128 * 1024));
+    keys(&text.unwrap_or_default(), MAX_KEYS)
 }
 
 // The mask list stores base keys. Stalls are recorded under the derived
@@ -264,6 +277,18 @@ fn prepare_renderer(began: Instant) -> Option<std::thread::JoinHandle<()>> {
     }).ok()
 }
 
+// A trial never displaces a measured wait or one of the ordinary predictions.
+// The index supplies the complete record, not the trace or the environment.
+fn optional_records<T>(mut guesses: Vec<(Option<usize>, Option<usize>, T)>) -> impl Iterator<Item = T> {
+    guesses.sort_by_key(|(usual, trial, _)| (usual.unwrap_or(usize::MAX), *trial));
+    guesses
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, (usual, trial, p))| {
+            ((usual.is_some() && i < MAX_PREDICTED) || trial.is_some()).then_some(p)
+        })
+}
+
 fn warm(mut hot: HashSet<String>, began: Instant) {
     let predictive = crate::enabled_by_default("CHASER_PREDICTIVE");
     let prime = std::env::var("CHASER_PRIME_BINDS").as_deref() == Ok("1");
@@ -276,7 +301,10 @@ fn warm(mut hot: HashSet<String>, began: Instant) {
         slow.clear();
     }
     let predicted = if predictive {
-        let text = blobs::dir().and_then(|d| fs::read_to_string(d.join("chaser-related.txt")).ok());
+        let text = blobs::dir().and_then(|d| {
+            let file = fs::File::open(d.join("chaser-related.txt")).ok()?;
+            read_list(file, 4096).ok()
+        });
         ranked_keys(text.as_deref().unwrap_or_default(), 64)
     } else {
         HashMap::new()
@@ -286,7 +314,15 @@ fn warm(mut hot: HashSet<String>, began: Instant) {
     } else {
         HashMap::new()
     };
-    if hot.is_empty() && masks.is_empty() && predicted.is_empty() {
+    let mut trial = if predictive
+        && observer::pairs::enabled()
+        && std::env::var_os("CHASER_TRIAL_MODE").is_none()
+    {
+        ranked_keys(&std::env::var("CHASER_TRIAL_WARM").unwrap_or_default(), 2)
+    } else {
+        HashMap::new()
+    };
+    if hot.is_empty() && masks.is_empty() && predicted.is_empty() && trial.is_empty() {
         return;
     }
     progress("index", 0, 0);
@@ -300,19 +336,17 @@ fn warm(mut hot: HashSet<String>, began: Instant) {
         let key = p.key();
         let base = hot.remove(&key);
         let mask = masks.remove(&key);
+        let extra = trial.remove(&key);
         if base || mask.is_some() {
             selected.push((p, base, mask, false));
-        } else if let Some(&rank) = predicted.get(&key) {
-            guesses.push((rank, p));
+        } else {
+            let usual = predicted.get(&key).copied();
+            if usual.is_some() || extra.is_some() {
+                guesses.push((usual, extra, p));
+            }
         }
     }
-    guesses.sort_by_key(|(rank, _)| *rank);
-    selected.extend(
-        guesses
-            .into_iter()
-            .take(MAX_PREDICTED)
-            .map(|(_, p)| (p, true, None, true)),
-    );
+    selected.extend(optional_records(guesses).map(|p| (p, true, None, true)));
     if selected.is_empty()
         || began.elapsed() >= deadline(0, slow.len(), prime)
         || !room(avail_memory_headroom())
@@ -499,6 +533,17 @@ mod tests {
     }
 
     #[test]
+    fn damaged_lists_never_supply_even_a_valid_prefix() {
+        let row = format!("{}\r\n", "a".repeat(32));
+        assert_eq!(read_list(row.as_bytes(), 34).unwrap(), row);
+        assert!(read_list(row.as_bytes(), 33).is_err());
+        assert!(read_list(&[0xff][..], 4096).is_err());
+        let mut large = &[b'a'; 8192][..];
+        assert!(read_list(&mut large, 4096).is_err());
+        assert_eq!(large.len(), 8192 - 4097);
+    }
+
+    #[test]
     fn startup_list_is_bounded_and_ignores_invalid_keys() {
         let a = "a".repeat(32);
         let b = "b".repeat(32);
@@ -510,6 +555,18 @@ mod tests {
         );
         assert_eq!(keys(&input, 2), HashSet::from([a, b]));
         assert!(keys("", MAX_KEYS).is_empty());
+    }
+
+    #[test]
+    fn trial_only_extends_the_tail_and_respects_existing_ranks() {
+        let mut guesses: Vec<_> = (0..12).rev().map(|i| (Some(i), None, i)).collect();
+        assert_eq!(optional_records(guesses.clone()).collect::<Vec<_>>(), (0..8).collect::<Vec<_>>());
+        guesses[2].1 = Some(0); // rank nine, outside the ordinary eight
+        guesses.push((None, Some(1), 22));
+        assert_eq!(optional_records(guesses.clone()).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5, 6, 7, 9, 22]);
+        guesses[2].1 = None;
+        guesses[10].1 = Some(0); // already covered, never take rank eight instead
+        assert_eq!(optional_records(guesses).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5, 6, 7, 22]);
     }
 
     #[test]

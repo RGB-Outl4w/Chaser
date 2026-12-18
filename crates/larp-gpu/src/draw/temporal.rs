@@ -321,6 +321,8 @@ pub(super) fn finish(state: &mut State, list: &HostList, c: &Companion) {
     if !c.apply {
         return;
     }
+    let Some(trial) = crate::crossover::candidate() else { return };
+    trial.applied();
     stats.applied += 1;
     drop(stats);
     list.keep(&c.root);

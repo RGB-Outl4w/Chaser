@@ -13,6 +13,39 @@ pub(super) fn enabled() -> bool {
     *ON
 }
 
+/// A few adjacent frames of CPU evidence. The list-wide access flags include
+/// transitions, so a shared list alone cannot certify pixel lineage.
+static FIRST: LazyLock<Option<u64>> = LazyLock::new(|| {
+    if !enabled() {
+        return None;
+    }
+    std::env::var("CHASER_WARP_CHAIN_FIRST").ok()?.parse().ok()
+});
+static TRACE_SIZE: AtomicU64 = AtomicU64::new(0);
+
+fn in_window(first: Option<u64>, frame: u64, length: u64) -> bool {
+    first.is_some_and(|start| frame.checked_sub(start).is_some_and(|d| d < length))
+}
+
+pub(crate) fn chain(frame: u64) -> bool {
+    in_window(*FIRST, frame, 8)
+}
+
+// Allow the last source to reach Present and sample the next completed
+// fence without polling, waiting or changing the GPU's queue dependencies.
+pub(crate) fn through_present(frame: u64) -> bool {
+    in_window(*FIRST, frame, 10)
+}
+
+/// A size filter for the diagnostic, never evidence of a matching source.
+pub(crate) fn trace_size() -> Option<[u32; 2]> {
+    if !through_present(crate::frame::current()) {
+        return None;
+    }
+    let size = TRACE_SIZE.load(Relaxed);
+    (size != 0).then_some([(size >> 32) as u32, size as u32])
+}
+
 type Pad = [u32; 4]; // left, right, top, bottom in output pixels
 
 // Use the actual projection. With positive homogeneous w the coordinate
@@ -189,6 +222,33 @@ pub(super) fn record(
     view: Option<View>,
     forecast: Option<&Forecast>,
 ) {
+    if chain(origin) {
+        use crate::stages::delivery::links::alias;
+        let [w, h] = d.upscale;
+        TRACE_SIZE.store((u64::from(w) << 32) | u64::from(h), Relaxed);
+        let motion = crate::resource::host_copy_made(d.vectors);
+        let vectors = motion.as_ref().map_or(0, |v| alias(v.texture.as_raw() as usize));
+        let motion_size = motion.map_or([0; 2], |v| {
+            // SAFETY: the snapshot holds the texture during GetDesc.
+            let desc = unsafe { v.texture.GetDesc() };
+            [desc.Width as u32, desc.Height]
+        });
+        if let Some(v) = view {
+            tracing::info!(
+                origin, list = list.id(), world = ?v.to_world, projection = ?v.to_clip,
+                near = v.near, far = v.far, aspect = v.aspect, fov = v.fov,
+                "Chaser native camera"
+            );
+        }
+        let [color, depth, output] = d.dlss_planes.unwrap_or_default().map(alias);
+        tracing::info!(
+            origin, epoch, list = list.id(), color, depth, output, vectors, ?motion_size,
+            jitter = ?d.jitter, scale = ?d.vectors_scale, reversed = d.depth_inverted,
+            reset = d.reset, camera = view.is_some(), render = ?d.render, upscale = ?d.upscale,
+            vectors_jittered = d.vectors_jittered, vectors_at_output = d.vectors_at_output,
+            "Chaser native source"
+        );
+    }
     let input = forecast.map(|f| f.edges).unwrap_or_default();
     // A hypothetical midpoint of a 30 Hz step. No subsequent pose or
     // future display time participates in either decision.
@@ -301,6 +361,17 @@ pub(crate) fn present(frame: u64, size: [u32; 2], shown: &HostTexture) {
 mod tests {
     use super::*;
     const SIZE: [u32; 2] = [1920, 1080];
+
+    #[test]
+    fn trace_tail_cannot_start_a_new_source_or_wrap() {
+        assert!(!in_window(None, 0, 8));
+        assert!(!in_window(Some(10), 9, 8));
+        assert!(in_window(Some(10), 17, 8));
+        assert!(!in_window(Some(10), 18, 8));
+        assert!(in_window(Some(10), 19, 10));
+        assert!(!in_window(Some(10), 20, 10));
+        assert!(!in_window(Some(u64::MAX), 0, 8));
+    }
     #[test]
     fn projection_matches_gather() {
         let v = super::super::super::tests::test_view([4200., -3000., 23.], 0., 0.);

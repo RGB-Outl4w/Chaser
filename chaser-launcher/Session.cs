@@ -20,7 +20,11 @@ namespace Chaser
         public int Done, Total, LastFrame, Stalls, WorstWait, PeakCard, Budget, Pressure, PeakRam, MaxPrep, StartupMs;
         public int RenderW, RenderH, OutputW, OutputH;
         public bool Ended, Idle, Suspended, Device, Dlss, Observer, Hdr, Reflex;
-        long intervals, sumUs, over50, maximumUs, lastAlert;
+        long intervals, sumUs, over50, over100, over250, maximumUs, lastAlert;
+        int nextFrame, lateRun, maxLateRun, observedTrial, cachePasses, cacheWorkerMs;
+        int reverbMode;
+        bool queryServed;
+        internal readonly AssistHistory Assist=new AssistHistory();
         int alerts;
         // Status codes are persisted as numeric, optional fields. Zero means no
         // evidence. Prior summaries remain readable without inventing a mode.
@@ -38,7 +42,9 @@ namespace Chaser
             "PeakCard","Budget","Pressure","PeakRam","MaxPrep","RenderW","RenderH","OutputW","OutputH","Exit","Clean","Alerts","Observer","Dlss","Hdr","Reflex","Cap","Tier","Error","Unverified",
             "HdrMode","ReflexMode","WarmMs","ObserverFrames","ObserverMeanNs","Incomplete","Fallback","ModeUnknown","RemovalReason","FgRequested","FgReported",
             "FgMode","FgAttempt","OptiLoaded","StageId","FullPrecompile","ModelK","HardwareRt","Build",
-            "Vendor","DeviceId","VramMiB","Driver","MinFreeRam","MinFreeCommit","NvHeap","FsrRequested","FsrEvaluated" };
+            "Vendor","DeviceId","VramMiB","Driver","MinFreeRam","MinFreeCommit","NvHeap","FsrRequested","FsrEvaluated",
+            "P95Us","Over100","Over250","Longest40","GpuTrial","TrialSeen","Assist","AssistCode","CachePasses","CacheWorkerMs",
+            "AssistResult","AssistDemand","AssistWorkerUs","VectorReverb","ReverbMode","Queries","QueryServed" };
         public static readonly string[] Failures = { "", "gpuLost","outOfMemory","shaderFailure","wrongGpu","wrongScale","unclean","noWindow","noDlss","hostFailure","badGame","fsrFailure" };
         static int Num(Match m,int index) => int.Parse(m.Groups[index].Value,CultureInfo.InvariantCulture);
         public void Fail(string cause) { if (FirstFailure=="") FirstFailure=cause; }
@@ -98,7 +104,7 @@ namespace Chaser
         public static string Report(Bag row)
         {
             var safe=Numeric(row);
-            string label=Failure(safe);
+            string label=safe.On("Clean") && safe.Number("Exit")==0 && safe.Number("Error")==0 ? "clean" : Failure(safe);
             int stage=safe.Number("StageId",-1);
             string last=stage>=0 && stage<Stages.Length?Stages[stage]:"unknown";
             return "Chaser / "+label+" / "+last+DeviceCodes(safe)+"\n"+safe.Encode();
@@ -180,13 +186,35 @@ namespace Chaser
                     if (!m.Success) return;
                     if (LastFrame==0) StartupMs=(int)Clock.ElapsedMilliseconds;
                     Stage="playing"; Done=Total=0; LastFrame=Num(m,1);
+                    if(nextFrame!=LastFrame)lateRun=0;
+                    nextFrame=LastFrame;
                     foreach (string part in m.Groups[2].Value.Split(','))
                     {
-                        if (!int.TryParse(part,out int us) || us<=0) continue;
+                        nextFrame++;
+                        if (!int.TryParse(part,out int us) || us<=0){lateRun=0;continue;}
                         hist[Math.Min(hist.Length-1,(int)(((long)us+99)/100))]++;
                         intervals++; sumUs+=us; maximumUs=Math.Max(maximumUs,us);
                         if(us>=50000) over50++;
+                        if(us>=100000) over100++;
+                        if(us>=250000) over250++;
+                        lateRun=us>=40000?lateRun+1:0;
+                        maxLateRun=Math.Max(maxLateRun,lateRun);
                     }
+                }
+                else if(line.Contains("Chaser assist "))Assist.Observe(line);
+                else if(line.Contains("Chaser vector reverb "))
+                {
+                    var m=Regex.Match(line,@"Chaser vector reverb mode=([123])\s*$");
+                    if(m.Success)reverbMode=Num(m,1);
+                }
+                else if(line.EndsWith("Chaser query pool served a request",StringComparison.Ordinal))queryServed=true;
+                else if(line.Contains("Chaser compact geometry allocation"))observedTrial=1;
+                else if(line.Contains("Chaser indirect sets") && Regex.IsMatch(line,@"\bhits=[1-9]\d*\b"))observedTrial=2;
+                else if(line.Contains("Chaser RT lifetime") && Regex.IsMatch(line,@"\bpublished=[1-9]\d*\b"))observedTrial=3;
+                else if(line.Contains("Chaser early NVIDIA cache pass") && cachePasses<3)
+                {
+                    var m=Regex.Match(line,@"Chaser early NVIDIA cache pass views=[1-9]\d{0,6} elapsed_ms=(\d{1,8})\s*$");
+                    if(m.Success){observedTrial=4;cachePasses++;cacheWorkerMs+=Num(m,1);}
                 }
                 else if (line.Contains("card memory summary"))
                 {
@@ -264,24 +292,31 @@ namespace Chaser
             waits.OrderByDescending(x=>x.Value).ThenByDescending(x=>x.Key,StringComparer.Ordinal);
         public string Learn(string path, bool write)
         {
+            // Apply the same size limit as the engine before allocating a
+            // line. Leave oversized history intact for offline inspection.
+            Files.PlainParents(Path.GetDirectoryName(Path.GetFullPath(path)));
             if (File.Exists(path))
+            {
+                Files.Plain(path);
+                if (new FileInfo(path).Length>16384) return "";
                 foreach (string s in File.ReadLines(path).Take(192))
                 {
                     var m=Regex.Match(s,@"^([a-f0-9]{32}) (\d{2,10})$");
                     if (m.Success && int.TryParse(m.Groups[2].Value,out int ms)) Keep(m.Groups[1].Value,ms);
                 }
+            }
             var entries=Ranked().Take(192).ToList();
             if (write && entries.Count>0)
             {
                 string rows=string.Join("\r\n",entries.Select(x=>x.Key+" "+x.Value))+"\r\n";
-                if (!File.Exists(path) || (new FileInfo(path).Length<65536 && File.ReadAllText(path)!=rows)) Files.Write(path,rows);
+                if (!File.Exists(path) || File.ReadAllText(path)!=rows) Files.Write(path,rows);
             }
             return string.Join(" ",entries.Select(x=>x.Key));
         }
-        int P99()
+        int Percentile(int percent)
         {
             if (intervals==0) return 0;
-            long target=(intervals*99+99)/100;
+            long target=(intervals*percent+99)/100;
             for(int i=0;i<hist.Length;i++) if ((target-=hist[i])<=0) return i*100;
             return 0;
         }
@@ -310,27 +345,41 @@ namespace Chaser
                 (requested!="off" && reflexMode>=3) || (requested=="boost" && reflexMode==1);
             bool partial=incomplete || (Observer && !observerEnd) ||
                 (profile.Get("Adaptive")=="observe" && !Observer);
+            int trial=Experiments.Id(profile);
+            bool assist=profile.Get("Adaptive")=="assist";
+            bool reverb=profile.On("VectorReverb"),queries=profile.On("Queries");
+            unknown|=(reverb && (reverbMode==0 || reverbMode==3)) || (queries && !queryServed);
+            fallback|=reverb && reverbMode==2;
+            bool seen=trial>0 && observedTrial==trial;
+            unknown|=(trial>0 && !seen) || (assist && (Assist.Decision==0 || Assist.Decision==3 ||
+                (Assist.Decision==4 && Assist.Result==0)));
+            Assist.Healthy=assist && FirstFailure=="" && intervals>=60 && !unverified && !unknown &&
+                !fallback && !partial && Pressure==0 && Assist.Result!=3;
             int driver=0;
             if(gpu?.Vendor==0x10de && Regex.IsMatch(gpu.Driver??"",@"^[0-9]{3}\.[0-9]{2}$"))
                 int.TryParse(gpu.Driver.Replace(".",""),out driver);
-            var values = new long[]{1,Clock.ElapsedMilliseconds,StartupMs,intervals,intervals==0?0:sumUs/intervals,P99(),maximumUs,over50,
+            var values = new long[]{1,Clock.ElapsedMilliseconds,StartupMs,intervals,intervals==0?0:sumUs/intervals,Percentile(99),maximumUs,over50,
                 Stalls,WorstWait,PeakCard,Budget,Pressure,PeakRam,MaxPrep,RenderW,RenderH,OutputW,OutputH,exit,
                 FirstFailure==""?1:0,alerts,Observer?1:0,Dlss?1:0,Hdr?1:0,Reflex?1:0,profile.Number("Cap"),
                 Array.IndexOf(Profiles.Presets,Profiles.Classify(profile)),Array.IndexOf(Failures,FirstFailure),unverified?1:0,
                 hdrMode,reflexMode,warmMs,observedFrames,observedFrames>0 && !partial?observedNs/observedFrames:0,
                 partial?1:0,fallback?1:0,unknown?1:0,removalReason,fg>0?1:0,reported?1:0,
                 fg,FgAttempt?1:0,fg==4 && fgEvidence==4?1:0,Array.IndexOf(Stages,Stage),profile.On("FullPrecompile")?1:0,
-                profile.Get("Model")=="K"?1:0,profile.Get("Ray")=="hardware"?1:0,10300,
+                profile.Get("Model")=="K"?1:0,profile.Get("Ray")=="hardware"?1:0,10400,
                 gpu?.Vendor??0,gpu?.Device??0,(gpu?.Vram??0)/Space.MiB,driver,
                 minRam==long.MaxValue?-1:minRam,minCommit==long.MaxValue?-1:minCommit,heap=="nvActive"?1:heap=="nvMissing"?2:0,
-                fsr?1:0,fsrEvaluated?1:0};
+                fsr?1:0,fsrEvaluated?1:0,Percentile(95),over100,over250,maxLateRun,trial,seen?1:0,
+                assist?1:0,assist?Assist.Decision:0,cachePasses,cacheWorkerMs,
+                assist?Assist.Result:0,assist?Assist.Demand:0,assist?Assist.WorkerUs:0,
+                reverb?1:0,reverb?reverbMode:0,queries?1:0,queries && queryServed?1:0};
             var b=new Bag();
             for(int i=0;i<Fields.Length;i++) b[Fields[i]]=values[i].ToString(CultureInfo.InvariantCulture);
             return b;
         }
         public static bool Confirmed(Bag row) =>
             row.On("Clean") && !row.On("FgRequested") && !row.On("FsrRequested") && !row.On("Unverified") && !row.On("Fallback") &&
-            !row.On("ModeUnknown") && !row.On("Incomplete");
+            !row.On("ModeUnknown") && !row.On("Incomplete") && !row.On("Assist") && row.Number("GpuTrial")==0 &&
+            !row.On("VectorReverb") && !row.On("Queries");
         public static Bag Numeric(Bag source)
         {
             var b=new Bag();

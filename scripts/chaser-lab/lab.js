@@ -9,7 +9,7 @@ const date=id=>new Date(+id.slice(0,4),+id.slice(4,6)-1,+id.slice(6,8)).toLocale
 const pretty=id=>date(id)+' · '+time(id)
 const show=(n,p=1)=>Number.isFinite(n)?n.toFixed(p):'—'
 const peak=(arr,key)=>arr.length?Math.max(...arr.map(w=>w[key])):null
-const log=r=>'../logs/'+r.id+'-chaser-Play.log'
+const log=r=>'../logs/'+r.id+(r.portable?'-chaser-portable':'-chaser')+'-Play.log'
 const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
 let data,run,first,second,mode=5,section,sort='new',filter='',listLimit=20
 let trim=0
@@ -31,6 +31,7 @@ function rangeSwitch(replay=run.replay){
  return `<div class="switch">${choices.map((name,i)=>`<button data-trim="${i}" class="${current===i?'active':''}">${name}</button>`).join('')}</div>`
 }
 function comparable(a,b,{varyBlock=false}={}){
+ if(!!a.portable!==!!b.portable)return false
  if(!!a.trimCardSpares!==!!b.trimCardSpares||!!a.slabUnlock!==!!b.slabUnlock)return false
  if(!!a.detileReuse!==!!b.detileReuse)return false
  if(!!a.scratchTiers!==!!b.scratchTiers||!!a.indirectPool!==!!b.indirectPool)return false
@@ -48,7 +49,7 @@ function listPolicy(r){
 }
 function graphicsLabel(r){
  return [(r.size||'Startup')+(r.output?' → '+r.output:''),r.rt?'RT '+(r.rt==='Hardware'?'on':'off'):'',
-  r.dlaa?'DLAA':'',
+  r.portable?'Portable':'',r.dlaa?'DLAA':'',
   r.water?.enabled&&r.water.targets===0?'No isolated water targets':'',
   r.dof===false?'DOF off':'',r.sharpen?.join(' '),r.water?.enabled===false?'Water isolation off':'',
   r.mipBias?'Mip '+r.mipBias:'',r.preset?'Preset '+r.preset:'',r.negateJitter?'Inverted jitter':'',

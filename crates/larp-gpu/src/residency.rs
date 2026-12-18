@@ -152,6 +152,8 @@ pub(crate) unsafe fn execute(queue: &ID3D12CommandQueue, lists: &[Option<ID3D12C
     gate(queue);
     #[cfg(feature = "chaser")]
     let _execute = crate::stages::transition::Work::Execute.time();
+    #[cfg(feature = "chaser")]
+    crate::host::audit::execute(queue, lists);
     // SAFETY: the caller meets ExecuteCommandLists' requirements.
     unsafe { queue.ExecuteCommandLists(lists) };
 }

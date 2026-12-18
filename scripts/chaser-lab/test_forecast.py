@@ -50,6 +50,14 @@ class ForecastTests(unittest.TestCase):
             fc.publish_report(f,report,points)
             target = f.with_name(f.stem+"-forecast.json")
             self.assertNotIn(A,target.read_text())
+            portable = f.with_name(f.name.replace("-chaser-", "-chaser-portable-"))
+            portable.write_text(f.read_text())
+            fc.publish_report(portable, report, points)
+            self.assertEqual(portable.with_name(portable.stem+"-forecast.json").read_bytes(),target.read_bytes())
+            other = f.with_name(f.name.replace("-chaser-", "-chaser-unknown-"))
+            other.write_text(f.read_text())
+            with self.assertRaises(ValueError):
+                fc.publish_report(other, report, points)
             probe = dict(events=3,lost=0,bases=1)
             self.assertEqual(build.forecast_summary(target,probe)["policies"]["family"]["unused"],1)
             with self.assertRaises(FileExistsError):

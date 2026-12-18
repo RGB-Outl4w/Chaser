@@ -13,8 +13,8 @@
 //! - The profile is the one the driver has for this program's path
 //!   (`NvAPI_DRS_FindApplicationByName`): one a user made by hand is kept
 //!   and used. With none, the program's file name is put into a profile of
-//!   our own ([`PROFILE`]), made if it is not there, so a renamed program
-//!   gets its own entry in the same profile.
+//!   our own ([`profile_name`]), made if it is not there. Chaser keeps
+//!   separate profiles for its player and development executables.
 //! - The bit is added to the value the profile has, and the database is
 //!   saved only when the profile or the value changed: every start after
 //!   the first reads and writes nothing more.
@@ -29,7 +29,8 @@
 //!   command `larp nvprofile` ([`command`]), whose exit code says whether
 //!   it needs those rights; the Windows package's `configure.cmd` runs it
 //!   as the user and, where it says so, again as administrator (one prompt
-//!   of Windows'), before the game is ever started. At each start the game
+//!   of Windows'), before the game is ever started. Chaser only uses this
+//!   command after the user opts in. Other builds at each start
 //!   takes the same steps ([`apply`]): with the setting there they read and
 //!   write nothing.
 //!
@@ -48,6 +49,8 @@ const LOAD_SETTINGS: u32 = 0x375D_BD6B;
 const SAVE_SETTINGS: u32 = 0xFCBC_7E14;
 const CREATE_PROFILE: u32 = 0xCC17_6068;
 const FIND_PROFILE_BY_NAME: u32 = 0x7E4A_9A0B;
+#[cfg(feature = "chaser")]
+const GET_PROFILE_INFO: u32 = 0x61CD_6FD6;
 const CREATE_APPLICATION: u32 = 0x4347_A9DE;
 const FIND_APPLICATION_BY_NAME: u32 = 0xEEE5_66B2;
 const SET_SETTING: u32 = 0x577D_D202;
@@ -58,7 +61,15 @@ const SETTING: u32 = 0x001A_BC0F;
 const BIT: u32 = 0x4000_0000;
 
 /// The profile a program with none is put into.
-const PROFILE: &str = "larp";
+fn profile_name(file: &str) -> &'static str {
+    if !cfg!(feature = "chaser") {
+        "larp"
+    } else if file.eq_ignore_ascii_case("ChaserHost.exe") {
+        "Chaser (ChaserHost.exe)"
+    } else {
+        "Chaser (development)"
+    }
+}
 
 /// `NvAPI_Status` values with a meaning here.
 const SETTING_NOT_FOUND: i32 = -160;
@@ -128,6 +139,8 @@ struct Api {
     save_settings: unsafe extern "C" fn(Handle) -> i32,
     create_profile: unsafe extern "C" fn(Handle, *mut Profile, *mut Handle) -> i32,
     find_profile_by_name: unsafe extern "C" fn(Handle, *mut u16, *mut Handle) -> i32,
+    #[cfg(feature = "chaser")]
+    get_profile_info: unsafe extern "C" fn(Handle, Handle, *mut Profile) -> i32,
     create_application: unsafe extern "C" fn(Handle, Handle, *mut Application) -> i32,
     find_application_by_name: unsafe extern "C" fn(Handle, *mut u16, *mut Handle, *mut Application) -> i32,
     set_setting: unsafe extern "C" fn(Handle, Handle, *mut Setting) -> i32,
@@ -149,8 +162,9 @@ impl Drop for Session<'_> {
 
 /// What [`write`] found or did.
 pub struct Done {
-    /// The program was in no profile and was put into [`PROFILE`].
+    /// The program was in no profile and was put into [`profile_name`].
     pub added: bool,
+    pub new_profile: &'static str,
     /// The setting's value in the profile before, and now.
     pub before: u32,
     pub now: u32,
@@ -227,6 +241,11 @@ fn load() -> Result<Api, String> {
                 *mut c_void,
                 unsafe extern "C" fn(Handle, *mut u16, *mut Handle) -> i32,
             >(find(FIND_PROFILE_BY_NAME, "NvAPI_DRS_FindProfileByName")?),
+            #[cfg(feature = "chaser")]
+            get_profile_info: std::mem::transmute::<
+                *mut c_void,
+                unsafe extern "C" fn(Handle, Handle, *mut Profile) -> i32,
+            >(find(GET_PROFILE_INFO, "NvAPI_DRS_GetProfileInfo")?),
             create_application: std::mem::transmute::<
                 *mut c_void,
                 unsafe extern "C" fn(Handle, Handle, *mut Application) -> i32,
@@ -252,8 +271,39 @@ fn ok(status: i32, call: &str) -> Result<(), Refused> {
     if status == 0 { Ok(()) } else { Err(Refused { why: format!("{call}: status {status}"), status }) }
 }
 
-/// Has the bit in the setting of this program's profile (the module's
-/// comment), through `api`.
+#[cfg(feature = "chaser")]
+fn single_application(count: u32, added: bool) -> bool {
+    count == u32::from(!added)
+}
+
+// Repeat the launcher's scope check inside the writer. A different process
+// (including an administrator retry) may have loaded a newer database.
+#[cfg(feature = "chaser")]
+fn check_profile(session: &Session<'_>, profile: Handle, added: bool) -> Result<(), Refused> {
+    let mut info = zeroed::<Profile>();
+    info.version = crate::reflex::version::<Profile>();
+    // SAFETY: live DRS session, profile obtained from it and matching V1 output.
+    ok(unsafe { (session.api.get_profile_info)(session.handle, profile, &mut *info) }, "NvAPI_DRS_GetProfileInfo")?;
+    if !single_application(info.applications, added) {
+        return Err("refusing to modify a shared NVIDIA profile".into());
+    }
+    Ok(())
+}
+
+#[cfg(all(test, feature = "chaser"))]
+#[test]
+fn writer_rejects_shared_or_inconsistent_profiles() {
+    assert!(single_application(0, true));
+    assert!(single_application(1, false));
+    assert!(!single_application(1, true));
+    assert!(!single_application(0, false));
+    assert!(!single_application(2, false));
+    assert_eq!(profile_name("CHASERHOST.EXE"), "Chaser (ChaserHost.exe)");
+    assert_ne!(profile_name("ChaserHost.exe"), profile_name("chaser.exe"));
+    assert_ne!(profile_name("ChaserHost.exe"), "larp");
+}
+
+/// Set the shader heap bit for the calling program.
 fn write(api: &Api) -> Result<Done, Refused> {
     let path = std::env::current_exe().map_err(|e| format!("the program's path: {e}"))?;
     let file = path.file_name().and_then(|n| n.to_str()).ok_or("the program's file name is not text")?;
@@ -277,8 +327,9 @@ fn write(api: &Api) -> Result<Done, Refused> {
     let found =
         unsafe { (api.find_application_by_name)(session.handle, full.as_mut_ptr(), &mut profile, &mut *application) };
     let added = found == EXECUTABLE_NOT_FOUND;
+    let new_profile = profile_name(file);
     if added {
-        let mut ours = text(PROFILE).expect("a short name");
+        let mut ours = text(new_profile).expect("a short name");
         // SAFETY: the session, a terminated string and an out pointer.
         let status = unsafe { (api.find_profile_by_name)(session.handle, ours.as_mut_ptr(), &mut profile) };
         if status == PROFILE_NOT_FOUND {
@@ -289,6 +340,8 @@ fn write(api: &Api) -> Result<Done, Refused> {
             ok(unsafe { (api.create_profile)(session.handle, &mut *made, &mut profile) }, "NvAPI_DRS_CreateProfile")?;
         } else {
             ok(status, "NvAPI_DRS_FindProfileByName")?;
+            #[cfg(feature = "chaser")]
+            check_profile(&session, profile, true)?;
         }
         let mut application = zeroed::<Application>();
         application.version = crate::reflex::version::<Application>();
@@ -314,6 +367,10 @@ fn write(api: &Api) -> Result<Done, Refused> {
     };
     let now = before | BIT;
     if now != before {
+        #[cfg(feature = "chaser")]
+        if !added {
+            check_profile(&session, profile, false)?;
+        }
         let mut setting = zeroed::<Setting>();
         setting.version = crate::reflex::version::<Setting>();
         setting.id = SETTING;
@@ -325,7 +382,7 @@ fn write(api: &Api) -> Result<Done, Refused> {
         // SAFETY: the session.
         ok(unsafe { (api.save_settings)(session.handle) }, "NvAPI_DRS_SaveSettings")?;
     }
-    Ok(Done { added, before, now })
+    Ok(Done { added, new_profile, before, now })
 }
 
 /// What [`ensure`] found or did.
@@ -357,7 +414,7 @@ pub fn ensure() -> Outcome {
         Err(why) => return Outcome::NotHere(why),
     };
     match write(&api) {
-        Ok(Done { added: false, before, now }) if before == now => Outcome::Set(now),
+        Ok(Done { added: false, before, now, .. }) if before == now => Outcome::Set(now),
         Ok(done) => Outcome::Written(done),
         Err(Refused { why, status }) => Outcome::Refused { why, needs_administrator: status == INVALID_USER_PRIVILEGE },
     }
@@ -371,6 +428,7 @@ fn gpu_tests_leave_the_driver_profile_alone() {
 /// Before the host device is made: the setting is in this program's driver
 /// profile from here on (the module's comment). What was found or done is
 /// said in one line; a failure leaves the steps to the user.
+#[cfg(not(feature = "chaser"))]
 pub(crate) fn apply() {
     let setting = format_args!("{SETTING:#010x}");
     match ensure() {
@@ -378,11 +436,11 @@ pub(crate) fn apply() {
         Outcome::Set(now) => {
             tracing::info!(%setting, value = format_args!("{now:#010x}"), "NVIDIA driver profile: the shader heap setting is set");
         }
-        Outcome::Written(Done { added, before, now }) => tracing::info!(
+        Outcome::Written(Done { added, new_profile, before, now }) => tracing::info!(
             %setting,
             before = format_args!("{before:#010x}"),
             now = format_args!("{now:#010x}"),
-            program_added_to_profile = added.then_some(PROFILE),
+            program_added_to_profile = added.then_some(new_profile),
             "NVIDIA driver profile: the shader heap setting was written for this program; the driver may have read \
              the profile before this, the next start has it for certain"
         ),
@@ -419,8 +477,8 @@ pub fn command() -> i32 {
             println!("NVIDIA driver profile: the shader heap setting is set for {path} ({SETTING:#010x} = {now:#010x})");
             0
         }
-        Outcome::Written(Done { added, before, now }) => {
-            let profile = if added { format!(" in profile \"{PROFILE}\", the program added to it") } else { String::new() };
+        Outcome::Written(Done { added, new_profile, before, now }) => {
+            let profile = if added { format!(" in profile \"{new_profile}\", the program added to it") } else { String::new() };
             println!(
                 "NVIDIA driver profile: the shader heap setting written for {path}{profile} ({SETTING:#010x}: \
                  {before:#010x} -> {now:#010x})"

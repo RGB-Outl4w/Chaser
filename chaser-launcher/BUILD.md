@@ -1,6 +1,6 @@
-# Chaser 1.0.3 · Windows x64 build
+# Chaser 1.0.4 · Windows x64 build
 
-These instructions cover the 1.0.3 source tree. It includes the modified Rust workspace, native support code, the launcher, artwork, default controls, locked dependencies and build scripts. Keep the player ZIP and source archive available together. Neither needs a game installation to compile.
+These instructions cover the 1.0.4 source tree. It includes the modified Rust workspace, native support code, the launcher, artwork, default controls, locked dependencies and build scripts. Keep the player ZIP and source archive available together. Neither needs a game installation to compile.
 
 ## Build from the source archive
 

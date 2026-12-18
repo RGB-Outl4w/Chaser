@@ -57,6 +57,10 @@
 //! tier 2, where "writes to NULL mappings are discarded" and reads of them give zeros (a read
 //! rounded up past a piece's end may reach a chunk with no memory).
 //!
+//! The Chaser ordering trial also treats mappings as whole-resource writes:
+//! order graphics after prior COPY writers, then order later COPY after both
+//! maps and unmaps. Neither queue waits for a future signal.
+//!
 //! Lock order: [`SPARSE`] is taken under any of `crate::rt`'s locks (a span dropped with a
 //! structure's record, a range of the positions' pool, what a top level holds or what a heap
 //! slot shows, under the lock of what held it) and under `crate::pieces`' state (a piece's
@@ -329,6 +333,8 @@ impl Sparse {
             );
             id
         };
+        #[cfg(feature = "chaser")]
+        crate::host::tiletrace::register(&resource, id, class as usize);
         BUFFERS[class as usize].fetch_add(1, Ordering::Relaxed);
         RESERVED[class as usize].fetch_add(width, Ordering::Relaxed);
         Some(Arc::new(Sparse { id, resource, width, chunk, class }))
@@ -414,6 +420,8 @@ impl Drop for Sparse {
         };
         // (a submission running now may have used it)
         if let Some(resource) = ended {
+            #[cfg(feature = "chaser")]
+            crate::host::tiletrace::unregister(&resource);
             crate::host::retire(resource);
         }
     }
@@ -520,6 +528,10 @@ pub(crate) fn send(host: &crate::host::Host) {
             }
             let Some(k) = e.chunks.remove(&c) else { continue };
             let tiles = (e.chunk / TILE) as u32;
+            #[cfg(feature = "chaser")]
+            if e.class == Class::Geometry && crate::host::tiletrace::ordered() {
+                geometry = true;
+            }
             unmaps.push(Op { resource: e.resource.clone(), tile: c * tiles, tiles, heap: None });
             back.push(k.tiles);
             let class = e.class as usize;
@@ -530,6 +542,10 @@ pub(crate) fn send(host: &crate::host::Host) {
         for id in std::mem::take(dead) {
             let Some(e) = buffers.remove(&id) else { continue };
             let (tiles, class) = ((e.chunk / TILE) as u32, e.class as usize);
+            #[cfg(feature = "chaser")]
+            if e.class == Class::Geometry && crate::host::tiletrace::ordered() {
+                geometry = true;
+            }
             for (c, k) in e.chunks {
                 unmaps.push(Op { resource: e.resource.clone(), tile: c * tiles, tiles, heap: None });
                 back.push(k.tiles);
@@ -547,11 +563,22 @@ pub(crate) fn send(host: &crate::host::Host) {
             Ordering::Release,
         );
     }
+    #[cfg(feature = "chaser")]
+    if geometry && crate::host::tiletrace::ordered() {
+        let targets = unmaps.iter().chain(&maps).map(|op| op.resource.as_raw() as usize);
+        crate::host::tiletrace::before(host, targets);
+    }
     if !unmaps.is_empty() {
-        host.tiles_send(true, |queue| update(queue, &mut unmaps));
+        host.tiles_send(true, |queue| update(host, queue, &mut unmaps));
     }
     if !maps.is_empty() {
-        host.tiles_send(false, |queue| update(queue, &mut maps));
+        host.tiles_send(false, |queue| update(host, queue, &mut maps));
+    }
+    #[cfg(feature = "chaser")]
+    if crate::host::tiletrace::enabled() || crate::host::tiletrace::ordered() {
+        for r in &ended {
+            crate::host::tiletrace::unregister(r);
+        }
     }
     if geometry {
         host.geometry_tiles_sent();
@@ -595,7 +622,7 @@ fn coalesce_runs(sorted: impl IntoIterator<Item = TileRun>) -> Vec<TileRun> {
 
 /// `ops` on `queue`: one `UpdateTileMappings` a buffer and heap (to NULL: a buffer),
 /// with contiguous tile runs coalesced into fewer regions/ranges.
-fn update(queue: &ID3D12CommandQueue, ops: &mut [Op]) {
+fn update(_host: &crate::host::Host, queue: &ID3D12CommandQueue, ops: &mut [Op]) {
     let group_key = |o: &Op| (o.resource.as_raw() as usize, o.heap.as_ref().map_or(0, |h| h.0.as_raw() as usize));
     ops.sort_by_key(|o| (group_key(o), o.tile));
     for group in ops.chunk_by(|a, b| group_key(a) == group_key(b)) {
@@ -613,6 +640,8 @@ fn update(queue: &ID3D12CommandQueue, ops: &mut [Op]) {
         let offsets: Vec<u32> = runs.iter().map(|r| r.heap_tile.unwrap_or(0)).collect();
         let counts: Vec<u32> = runs.iter().map(|r| r.tiles).collect();
         let n = runs.len() as u32;
+        #[cfg(feature = "chaser")]
+        let check = crate::host::tiletrace::cursor(_host);
         // SAFETY: our queue, a live reserved buffer and heap; arrays of `n` each; the regions lie
         // in the buffer and the heap ranges in the heap (pieces of it).
         unsafe {
@@ -628,6 +657,14 @@ fn update(queue: &ID3D12CommandQueue, ops: &mut [Op]) {
                 Some(counts.as_ptr()),
                 D3D12_TILE_MAPPING_FLAG_NONE,
             );
+        }
+        #[cfg(feature = "chaser")]
+        if let Some((at, done)) = check {
+            let buffer = &group[0].resource;
+            let conflict = crate::host::tiletrace::conflicts(_host, at, buffer);
+            for r in &runs {
+                crate::host::tiletrace::mapping(_host, buffer, r.tile, r.tiles, r.heap_tile.is_none(), conflict, done);
+            }
         }
     }
 }

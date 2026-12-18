@@ -450,8 +450,22 @@ fn available_dlss() -> Result<u32, String> {
     if crate::streamline::mfg_unlocker_loaded() {
         return Ok(MOST_GENERATED);
     }
+    // Chaser's 2x preset needs only the supported single generated frame.
+    // Query counters once, on the presentation thread. The startup thread
+    // does not own the swap chain and reading them consumes the interval.
+    #[cfg(feature = "chaser")]
+    if defer_startup_state(asked(), crate::host::vsync_requested()) {
+        return Ok(1);
+    }
     // One until Streamline says more ([`DLSS_MOST`]).
     Ok(crate::streamline::dlssg_state().map_or(1, |(_, _, most)| most.clamp(1, MOST_GENERATED)))
+}
+
+#[cfg(feature = "chaser")]
+fn defer_startup_state(generated: u32, vsync: bool) -> bool {
+    // CLI configurations can still need the VSync capability before the
+    // first Present or the maximum supported count for a larger request.
+    generated == 1 && !vsync
 }
 
 /// The most frames FSR generates to one of the title's, or why it is not
@@ -503,6 +517,8 @@ struct InputCopies {
 
 /// A frame's inputs, from its dispatch to its present.
 struct Inputs {
+    #[cfg(feature = "chaser")]
+    link: crate::stages::delivery::links::Source,
     copies: Arc<InputCopies>,
     render: [u32; 2],
     /// The part of the motion vector texture the frame uses.
@@ -741,6 +757,26 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
             let view = CAMERA_SOURCE.get().and_then(|read| read())
                 .and_then(|c| View::validated(&c, d.planes, d.fov, d.depth_inverted));
             crate::framewarp::observer::observe(now, crate::frame::current(), view, list, d);
+        } else {
+            // Compare native replay routes without a screenshot or GPU query.
+            // A sparse upscaler pose is a scene anchor, never presentation proof.
+            static ROUTE: OnceLock<bool> = OnceLock::new();
+            if *ROUTE.get_or_init(|| std::env::var("CHASER_ROUTE_POSES").as_deref() == Ok("1")) {
+                let frame = crate::frame::current();
+                if frame.is_multiple_of(60) {
+                    let view = CAMERA_SOURCE.get().and_then(|read| read())
+                        .and_then(|c| View::validated(&c, d.planes, d.fov, d.depth_inverted));
+                    if let Some(view) = view {
+                        let [_, _, forward, position] = view.axes();
+                        tracing::info!(
+                            frame, ?position, ?forward, fov = view.fov, reset = d.reset,
+                            "Chaser route pose"
+                        );
+                    } else {
+                        tracing::info!(frame, "Chaser route pose unavailable");
+                    }
+                }
+            }
         }
         return;
     }
@@ -775,6 +811,8 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
     list.hold(Box::new(copies.clone()));
     COPIED.fetch_add(1, Relaxed);
     let inputs = Inputs {
+        #[cfg(feature = "chaser")]
+        link: crate::stages::delivery::links::Source::new(list.id(), d.dlss_planes, vectors.as_raw() as usize),
         copies,
         render: d.render,
         vectors_size: if d.vectors_at_output { d.upscale } else { d.render },
@@ -835,6 +873,11 @@ pub(crate) fn submitted(lists: &[This]) {
     for &list in lists {
         if let Some(i) = pending.iter().position(|(k, _)| *k == list as usize) {
             let (_, inputs) = pending.remove(i);
+            #[cfg(feature = "chaser")]
+            let inputs = inputs.map(|mut input| {
+                input.link.submitted = crate::stages::delivery::links::stamp();
+                input
+            });
             held(&SUBMITTED).record(inputs, |frame| &mut frame.reset);
         }
     }
@@ -2050,6 +2093,26 @@ fn streamline_frame(
         *held(&SL_WARPED) = None;
         return off(&mut earlier, &FAILED[Generator::Dlss.index()], "tag_failed");
     }
+    #[cfg(feature = "chaser")]
+    if crate::stages::delivery::links::enabled() {
+        use crate::stages::delivery::links::{alias, stamp};
+        let link = inputs.link;
+        // SAFETY: the input Arc is retained by both this call and the list fence.
+        let depth_desc = unsafe { inputs.copies.depth.GetDesc() };
+        tracing::info!(
+            id = frame, list = link.list, recorded = link.recorded, submitted = link.submitted,
+            tagged = stamp(), fence = p.sent, planes = ?link.planes, motion = link.motion,
+            copies = ?[alias(inputs.copies.depth.as_raw() as usize), alias(inputs.copies.vectors.as_raw() as usize)],
+            shown = alias(shown.texture.as_raw() as usize),
+            hudless = hudless.as_ref().map_or(0, |h| alias(h.as_raw() as usize)),
+            ui = _over.len(), render = ?inputs.render, vectors = ?inputs.vectors_size, output = ?window,
+            depth = ?[depth_desc.Width, u64::from(depth_desc.Height), depth_desc.Alignment],
+            jitter = ?constants.jitter, scale = ?constants.mvec_scale, inverted = inputs.depth_inverted,
+            jittered = inputs.vectors_jittered, reset, position = ?position, forward = ?forward,
+            clip = ?constants.view_to_clip, to_prev = ?constants.clip_to_prev_clip,
+            from_prev = ?constants.prev_clip_to_clip, "Chaser input link"
+        );
+    }
     *held(&SL_WARPED) = warped_for_present;
     static REARM_GRACE: AtomicU32 = AtomicU32::new(0);
     const POST_REARM_GRACE: u32 = 5;
@@ -2314,6 +2377,16 @@ pub(crate) fn report(frames: f64) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "chaser")]
+    #[test]
+    fn two_x_without_vsync_leaves_the_first_counter_for_present() {
+        assert!(super::defer_startup_state(1, false));
+        for count in 0..=3 {
+            assert!(!super::defer_startup_state(count, true));
+            assert_eq!(super::defer_startup_state(count, false), count == 1);
+        }
+    }
+
     #[cfg(feature = "chaser")]
     #[test]
     fn opti_copy_normalizes_placement_only() {

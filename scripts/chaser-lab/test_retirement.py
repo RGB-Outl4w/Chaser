@@ -1,7 +1,7 @@
 import io
 import unittest
 
-from retirement import describe, read, waits
+from retirement import Event, boundaries, describe, read, waits
 
 
 class RecorderTests(unittest.TestCase):
@@ -20,6 +20,23 @@ class RecorderTests(unittest.TestCase):
         for i, (kind, *fields) in enumerate(events, 1):
             lines.append(",".join(map(str, [i, i, kind, *fields, *([0]*(6-len(fields)))])))
         return "\n".join(lines)
+
+    def test_match_title_boundaries_on_both_ends(self):
+        rows = [Event(1, 0, "title", (201, 202, 3, 5, 2, 2)),
+                Event(2, 1, "cut", (201, 202, 500, 13, 0, 4)),
+                Event(3, 2, "title", (220, 220, 4, 5, 2, 1))]
+        ids = [201, 202, 220]
+        first, second = boundaries(rows, ids)
+        self.assertEqual((first["through"], first["veto"], first["selected"]), (2, 13, False))
+        self.assertNotIn("veto", second)
+        reports = [rows[0], Event(2, 1, "cut", (201, 202, 500, 0, 1, 4)),
+                   Event(3, 2, "title", (220, 220, 4, 5, 3, 1))]
+        self.assertEqual(boundaries(reports, ids)[1]["group"], 3)
+        self.assertFalse(boundaries([*rows[:2], reports[-1]], ids))
+        self.assertEqual(boundaries(rows, [201, 208, 220]), [])
+        self.assertEqual(boundaries(rows, [220, 201, 202]), [])
+        self.assertEqual(boundaries(rows + rows[:1], ids), [])
+        self.assertEqual(boundaries(rows[1:], ids), [])
 
     def test_strict_prefix_and_gpu_clock(self):
         hz, rows = read(io.StringIO(self.trace()))

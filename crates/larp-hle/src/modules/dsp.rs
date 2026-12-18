@@ -171,6 +171,28 @@ fn workers() -> &'static [Mutex<Sender<Job>>] {
 pub mod conv {
     use std::sync::OnceLock;
 
+    // Audio workers only set a flag. Report outside the mixer on normal shutdown.
+    #[cfg(all(feature = "chaser", target_arch = "x86_64"))]
+    static VECTOR_BLOCK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    #[cfg(feature = "chaser")]
+    pub(crate) fn report() {
+        if std::env::var("LARP_DSP_SIMD").as_deref() != Ok("1") {
+            return;
+        }
+        #[cfg(target_arch = "x86_64")]
+        let mode = if VECTOR_BLOCK.load(std::sync::atomic::Ordering::Relaxed) {
+            1
+        } else if !DspKernels::select(Some("1")).avx2_fma {
+            2
+        } else {
+            3
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let mode = 2;
+        tracing::info!(mode, "Chaser vector reverb");
+    }
+
     /// Frames in one block.
     pub const BLOCK: usize = 1024;
     /// The transform's size, and the floats in one impulse response
@@ -607,7 +629,12 @@ pub mod conv {
             #[cfg(target_arch = "x86_64")]
             if self.kernels.avx2_fma {
                 // SAFETY: DspKernels::select checked both CPU features.
-                return unsafe { simd::ramp(&self.fft_re, output, gain_start, gain_step) };
+                unsafe { simd::ramp(&self.fft_re, output, gain_start, gain_step) };
+                #[cfg(feature = "chaser")]
+                if !VECTOR_BLOCK.load(std::sync::atomic::Ordering::Relaxed) {
+                    VECTOR_BLOCK.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                return;
             }
             for (i, (dst, &re)) in output[..BLOCK]
                 .iter_mut()

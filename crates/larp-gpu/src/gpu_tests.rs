@@ -23,7 +23,7 @@ pub(crate) fn isolated() -> bool {
         String::from_utf8_lossy(&output.stderr)
     );
     // Keep measurements visible with --nocapture even in the isolated child.
-    for line in stdout.lines().filter(|line| line.starts_with("Chaser field ")) {
+    for line in stdout.lines().filter(|line| line.starts_with("Chaser field ") || line.starts_with("Chaser probe ")) {
         println!("{line}");
     }
     false
@@ -31,6 +31,11 @@ pub(crate) fn isolated() -> bool {
 
 #[cfg(feature = "chaser")]
 pub(crate) fn nvidia_device() -> windows::core::Result<windows::Win32::Graphics::Direct3D12::ID3D12Device> {
+    vendor_device(0x10de)
+}
+
+#[cfg(feature = "chaser")]
+pub(crate) fn vendor_device(vendor: u32) -> windows::core::Result<windows::Win32::Graphics::Direct3D12::ID3D12Device> {
     use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
     use windows::Win32::Graphics::Dxgi::*;
     use windows::Win32::Graphics::Direct3D12::D3D12CreateDevice;
@@ -42,7 +47,7 @@ pub(crate) fn nvidia_device() -> windows::core::Result<windows::Win32::Graphics:
         for i in 0.. {
             let adapter = factory.EnumAdapters1(i)?;
             let desc = adapter.GetDesc1()?;
-            if desc.VendorId != 0x10de || desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+            if desc.VendorId != vendor || desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
                 continue;
             }
             let name = String::from_utf16_lossy(&desc.Description);

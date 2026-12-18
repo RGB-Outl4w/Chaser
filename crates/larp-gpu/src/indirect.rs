@@ -746,6 +746,13 @@ fn clamp_into_at(
     spec: (u32, u32, u32),
     how: u32,
 ) -> bool {
+    // Charge our own dispatch and its ordering barrier separately from
+    // the preceding title draw. Executing the bounded work starts a new mark.
+    #[cfg(feature = "chaser")]
+    if crate::cardzones::target_sizes() {
+        let name = if how == IN_PARTS { "layer: split dispatch clamp" } else { "layer: rectangle expansion" };
+        crate::cardzones::own(list, name);
+    }
     let recorded = record_clamp_at(c, &list.list, (dst, at), budget, src, count, spec, how);
     if recorded {
         list.note_gpu_work();

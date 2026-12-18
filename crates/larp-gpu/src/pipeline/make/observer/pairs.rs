@@ -22,6 +22,9 @@ pub(in crate::pipeline::make) enum Edge {
     Wait,
     Drained,
     WaitExit,
+    Shadow,
+    Offer,
+    Cancel,
     Present,
 }
 
@@ -68,7 +71,7 @@ pub(super) fn init(epoch: Instant) {
 }
 
 #[inline]
-pub(super) fn enabled() -> bool {
+pub(in crate::pipeline::make) fn enabled() -> bool {
     TRACE.get().is_some()
 }
 

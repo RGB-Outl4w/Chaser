@@ -634,6 +634,43 @@ mod tests {
     }
 
     #[test]
+    fn hybrid_remaps_survive_reload_and_follow_seat_changes() {
+        use larp_core::pad::PadControl as C;
+        let mut file = format!(
+            "{}\n{}",
+            include_str!("../../../../../../scripts/chaser-pc.ini"),
+            include_str!("../../../../../../scripts/chaser-hybrid.ini")
+        );
+        for (name, value) in [("A", "P"), ("MoveUp", "U"), ("MoveDown", "N")] {
+            file = upsert_ini_key(&file, name, &[], value);
+        }
+        for _ in 0..5 {
+            let b = parse(&file).unwrap();
+            let keys = bound_keys_of(&b);
+            let icon = |mode, control| {
+                let alternatives = keys.iter().find(|(k, _)| *k == control).unwrap();
+                prompt_key(&b, mode, control, &alternatives.1)
+            };
+            assert_eq!(icon(Mode::Menu, C::A), Some(b'P'));
+            for mode in [Mode::Handbrake, Mode::Drive, Mode::Cinematic] {
+                assert_eq!(icon(mode, C::RightTrigger), Some(b'U'));
+                assert_eq!(icon(mode, C::LeftTrigger), Some(b'N'));
+            }
+            assert_eq!(icon(Mode::Foot, C::LeftStickUp), Some(b'U'));
+            assert_eq!(icon(Mode::Foot, C::LeftStickDown), Some(b'N'));
+            for (vk, gas, brake) in [(b'U', 1., 0.), (b'N', 0., 1.), (b'W', 0., 0.), (b'S', 0., 0.)] {
+                let key = KeyState { virtual_key: vk, ..Default::default() };
+                let pedals = eval_pad(
+                    &b, |v| v == vk, &[key], Seat::Driver, false, false, UiMode::None,
+                    PadState::default(), 0, [0.; 2],
+                );
+                assert_eq!((pedals.right_trigger, pedals.left_trigger), (gas, brake));
+            }
+            file = upsert_ini_key(&file, "A", &[], "P");
+        }
+    }
+
+    #[test]
     fn chaser_prompt_keys_reach_the_named_pad_input() {
         use larp_core::pad::PadControl as C;
         let common = include_str!("../../../../../../scripts/chaser-pc.ini");

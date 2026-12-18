@@ -1,6 +1,7 @@
 .git/
 scripts/chaser-lab/local.js
 .serena/
+.agents/
 graphify-out/
 target/
 dist/

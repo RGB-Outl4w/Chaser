@@ -1105,6 +1105,44 @@ pub(crate) fn dlssg_state() -> Option<(u32, u32, u32)> {
 mod tests {
     use super::{dlss_int8_ini, dlss_int8_modes};
 
+    #[cfg(feature = "chaser")]
+    #[test]
+    #[ignore = "isolated Radeon adapter with a preverified optional Streamline folder"]
+    fn unsupported_adapter_keeps_native_device() -> windows::core::Result<()> {
+        use windows::Win32::Graphics::Direct3D12::*;
+        if !crate::gpu_tests::isolated() {
+            return Ok(());
+        }
+        assert_eq!(std::env::var("CHASER_TEST_UNSUPPORTED_SL").as_deref(), Ok("1"));
+        assert!(std::env::var_os("LARP_STREAMLINE_DIR").is_some());
+        let device = crate::gpu_tests::vendor_device(0x1002)?;
+        // Use the ordinary support query and shutdown path with no optional overrides.
+        assert!(super::API.get().is_none());
+        let result = super::API.get_or_init(|| super::load(&device));
+        let Err(why) = result else { panic!("DLSS-G enabled on unsupported device") };
+        assert!(
+            [6, 7].iter().any(|id| why.contains(&format!("slIsFeatureSupported result {id} "))),
+            "{why}"
+        );
+        assert_eq!(super::status().as_ref(), Some(why));
+        assert!(!super::active());
+        // SAFETY: fresh native queue and fence on the still live device.
+        unsafe {
+            let luid = device.GetAdapterLuid();
+            let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
+                Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
+                ..Default::default()
+            })?;
+            let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
+            queue.Signal(&fence, 1)?;
+            fence.SetEventOnCompletion(1, Default::default())?;
+            assert_eq!(fence.GetCompletedValue(), 1);
+            device.GetDeviceRemovedReason()?;
+            println!("Chaser probe adapter={:08x}:{:08x} native=1 {why}", luid.HighPart, luid.LowPart);
+        }
+        Ok(())
+    }
+
     #[test]
     fn dlss_int8_accepts_modes_and_aliases_case_insensitively() {
         for (names, modes) in [

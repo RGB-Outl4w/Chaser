@@ -127,8 +127,20 @@ namespace Chaser
                     e["CHASER_"+s]="1";
             if (execute)
             {
+                string problem=Experiments.Reason(gpu,b);
+                if(problem!="")throw new InvalidDataException(problem);
                 string warm=session.Learn(Path.Combine(store.Cache,"pipelines","chaser-waits.txt"),false);
                 if (warm.Length>0) e["CHASER_SLOW_KEYS"]=warm;
+                if(b.Get("Adaptive")=="observe")e["CHASER_ADAPTIVE"]="observe";
+                if(b.Get("Adaptive")=="assist")
+                {
+                    e["CHASER_ADAPTIVE"]="assist";
+                    string key=session.Assist.Begin(store.Cache,gpu,b,warm);
+                    if(key!="")e["CHASER_ASSIST_KEY"]=key;
+                }
+                int trial=Experiments.Id(b);
+                if(trial>0)e[Experiments.Variables[trial]]="1";
+                if(b.On("VectorReverb"))e["LARP_DSP_SIMD"]="1";
             }
             return info;
         }
@@ -170,6 +182,7 @@ namespace Chaser
         }
         public static void Learn(Store store,Session session)
         {
+            session.Assist.Save();
             string dir=Path.Combine(store.Cache,"pipelines"), path=Path.Combine(dir,"chaser-waits.txt");
             if (session.Learn(path,true).Length==0) return;
             var mem=new Hardware(); mem.Memory();
