@@ -44,7 +44,7 @@ namespace Chaser
             "FgMode","FgAttempt","OptiLoaded","StageId","FullPrecompile","ModelK","HardwareRt","Build",
             "Vendor","DeviceId","VramMiB","Driver","MinFreeRam","MinFreeCommit","NvHeap","FsrRequested","FsrEvaluated",
             "P95Us","Over100","Over250","Longest40","GpuTrial","TrialSeen","Assist","AssistCode","CachePasses","CacheWorkerMs",
-            "AssistResult","AssistDemand","AssistWorkerUs","VectorReverb","ReverbMode","Queries","QueryServed" };
+            "AssistResult","AssistDemand","AssistWorkerUs","VectorReverb","ReverbMode","Queries","QueryServed","PresentError" };
         public static readonly string[] Failures = { "", "gpuLost","outOfMemory","shaderFailure","wrongGpu","wrongScale","unclean","noWindow","noDlss","hostFailure","badGame","fsrFailure" };
         static int Num(Match m,int index) => int.Parse(m.Groups[index].Value,CultureInfo.InvariantCulture);
         public void Fail(string cause) { if (FirstFailure=="") FirstFailure=cause; }
@@ -66,21 +66,23 @@ namespace Chaser
                     Notify("lowRam",Clock.ElapsedMilliseconds/1000);
             }
         }
-        int removalReason;
+        int removalReason, presentError;
         public bool FgAttempt;
         int fgEvidence;
         bool fsrEvaluated;
         public static readonly string[] Stages={"starting","index","device","priority","warm","ready","done","history","bind","drain","finish","playing","closing"};
         const int DeviceRemoved=unchecked((int)0x887A0005);
         static readonly Regex ReasonCode=new Regex(@"0x([89a-fA-F][0-9a-fA-F]{7})\b");
+        static readonly Regex LostPresent=new Regex(@"swap chain: Present did not plainly succeed \(said once per result\) result=0x(887[Aa]00(?:05|06|07|20))\b");
         public static string DeviceCodes(Bag row)
         {
-            int exit=row.Number("Exit"), reason=row.Number("RemovalReason");
-            if(exit!=DeviceRemoved && reason==0 && row.Number("Error")!=Array.IndexOf(Failures,"gpuLost"))
+            int exit=row.Number("Exit"), reason=row.Number("RemovalReason"), present=row.Number("PresentError");
+            if(exit!=DeviceRemoved && reason==0 && present==0 && row.Number("Error")!=Array.IndexOf(Failures,"gpuLost"))
                 return exit==0?"":"\nExit 0x"+exit.ToString("X8")+(Symbol(exit)==""?"":" · "+Symbol(exit));
             string codes="\nDXGI · Exit 0x"+exit.ToString("X8");
+            if(present!=0)codes+=" · Present 0x"+present.ToString("X8");
             if(reason!=0)codes+=" · GetDeviceRemovedReason 0x"+reason.ToString("X8");
-            string symbol=Symbol(reason!=0?reason:exit);
+            string symbol=Symbol(reason!=0?reason:present!=0?present:exit);
             return symbol==""?codes:codes+"\n"+symbol;
         }
         public static string Symbol(int code)
@@ -133,6 +135,14 @@ namespace Chaser
             if (line.Length>16384) return;
             lock(this)
             {
+                // A close request can finish before the next fence detects a lost GPU.
+                // Preserve the swap-chain HRESULT separately from the driver reason.
+                if(presentError==0 && line.Contains("swap chain: Present"))
+                {
+                    var lost=LostPresent.Match(line);
+                    if(lost.Success && int.TryParse(lost.Groups[1].Value,NumberStyles.HexNumber,CultureInfo.InvariantCulture,out presentError))
+                        Fail("gpuLost");
+                }
                 if(line.Contains("frame generation:"))
                 {
                     if(line.Contains("DLSS frame generation: running") && Regex.IsMatch(line,@"\bpresented_each=2\b") &&
@@ -371,7 +381,7 @@ namespace Chaser
                 fsr?1:0,fsrEvaluated?1:0,Percentile(95),over100,over250,maxLateRun,trial,seen?1:0,
                 assist?1:0,assist?Assist.Decision:0,cachePasses,cacheWorkerMs,
                 assist?Assist.Result:0,assist?Assist.Demand:0,assist?Assist.WorkerUs:0,
-                reverb?1:0,reverb?reverbMode:0,queries?1:0,queries && queryServed?1:0};
+                reverb?1:0,reverb?reverbMode:0,queries?1:0,queries && queryServed?1:0,presentError};
             var b=new Bag();
             for(int i=0;i<Fields.Length;i++) b[Fields[i]]=values[i].ToString(CultureInfo.InvariantCulture);
             return b;

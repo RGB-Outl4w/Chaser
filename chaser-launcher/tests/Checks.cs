@@ -292,6 +292,23 @@ namespace Chaser
             var noReason=new Session();
             noReason.Observe(" ERROR device removed; device removed: unknown; debug layer: 0x887A0007");
             Check(Session.DeviceCodes(noReason.Finish(unchecked((int)0x887A0005),p,"17"))=="\nDXGI · Exit 0x887A0005\nDXGI_ERROR_DEVICE_REMOVED","do not guess a reason from debug text");
+            const string present=" WARN larp_gpu::host: swap chain: Present did not plainly succeed (said once per result) result=";
+            var interrupted=new Session{Device=true,RenderId="17",Ended=true,Idle=true};
+            interrupted.Observe(present+"0x887a0005 message=private");
+            var lost=Session.Numeric(interrupted.Finish(0,p,"17"));
+            Check(!lost.On("Clean") && Session.Failure(lost)=="gpuLost" && Session.DeviceCodes(lost)==
+                "\nDXGI · Exit 0x00000000 · Present 0x887A0005\nDXGI_ERROR_DEVICE_REMOVED",
+                "device removal during shutdown survives exit zero without inventing a driver reason");
+            interrupted.Observe(" ERROR host GPU device removed at Present; device removed: 0x887a0006");
+            interrupted.Observe(present+"0x887A0007 message=private");
+            Check(Session.DeviceCodes(interrupted.Finish(0,p,"17"))==
+                "\nDXGI · Exit 0x00000000 · Present 0x887A0005 · GetDeviceRemovedReason 0x887A0006\nDXGI_ERROR_DEVICE_HUNG",
+                "first Present failure and driver reason remain distinct");
+            var occluded=new Session();
+            occluded.Observe(present+"0x087a0001 message=0x887a0005");
+            occluded.Observe(present+"0x887a000a message=0x887a0005");
+            occluded.Observe(present+"0x887a00050");
+            Check(occluded.FirstFailure=="","occlusion, a busy swap chain and malformed codes are not device loss");
             Check(Session.DeviceCodes(new Bag())=="","legacy session without GPU codes");
             var failed=new Session();failed.Fail("gpuLost");failed.Fail("outOfMemory");
             Check(!failed.Finish(1,p,"17").On("Clean") && failed.FirstFailure=="gpuLost","first fault retained");

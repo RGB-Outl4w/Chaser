@@ -15944,11 +15944,24 @@ pub(crate) fn presented(result: windows::core::HRESULT) {
     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
     if !said.contains(&result.0) {
         said.push(result.0);
+        drop(said);
         tracing::warn!(
             result = format_args!("{:#010x}", result.0 as u32),
             message = %result.message(),
             "swap chain: Present did not plainly succeed (said once per result)"
         );
+        // A shutdown may finish before the next fence check. Record the
+        // actual driver reason here without interrupting the save-store drain.
+        if result.is_err()
+            && let Some(host) = host()
+            && let Err(reason) = unsafe { host.device.GetDeviceRemovedReason() }
+        {
+            tracing::error!(
+                "host GPU device removed at Present; device removed: {:#010x}",
+                reason.code().0 as u32
+            );
+            log_removal_context();
+        }
     }
 }
 
