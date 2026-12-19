@@ -634,6 +634,9 @@ struct RecordingTrace {
     queued: Option<std::time::Instant>,
     finished: Option<std::time::Instant>,
     queue_us: u64,
+    resumed: Option<std::time::Instant>,
+    worker_gap_us: u64,
+    inline_gap_us: u64,
     translate_us: u64,
     longest_chunk_us: u64,
     handoffs: usize,
@@ -643,6 +646,20 @@ impl RecordingTrace {
     fn resume(&mut self, now: std::time::Instant) {
         if let Some(queued) = self.queued.take() {
             self.queue_us += now.saturating_duration_since(queued).as_micros() as u64;
+            self.resumed = Some(now);
+        }
+    }
+
+    // Only the first translated chunk after a scheduled interval owns
+    // the resume-to-translation gap, even if a drain translates more.
+    fn started(&mut self, start: std::time::Instant, worker: bool) {
+        if let Some(resumed) = self.resumed.take() {
+            let gap = start.saturating_duration_since(resumed).as_micros() as u64;
+            if worker {
+                self.worker_gap_us += gap;
+            } else {
+                self.inline_gap_us += gap;
+            }
         }
     }
 
@@ -829,12 +846,16 @@ impl Recording {
         let mut prev: Option<(Vec<u64>, bool)> = None;
         let tracing = trace_us() != 0;
         let mut chunk_us = 0u64;
+        let mut started = None;
         let mut back: This = std::ptr::null();
         loop {
             let (chunk, wake_done) = {
                 let mut inner = held(&self.inner);
                 if let Some((done_chunk, closed)) = prev.take() {
                     if let Some(t) = &mut inner.trace {
+                        if let Some(start) = started.take() {
+                            t.started(start, worker);
+                        }
                         t.chunk(chunk_us);
                         if closed {
                             t.finished = Some(std::time::Instant::now());
@@ -924,9 +945,9 @@ impl Recording {
                 self.moved.notify_all();
             }
             // (A global table is read under [`reading`], at each draw.)
-            let start = tracing.then(std::time::Instant::now);
+            started = tracing.then(std::time::Instant::now);
             let (_calls, closed) = translate(back, &chunk, &self.abandoned);
-            if let Some(start) = start {
+            if let Some(start) = started {
                 chunk_us = start.elapsed().as_micros() as u64;
             }
             prev = Some((chunk, closed));
@@ -1297,6 +1318,8 @@ pub(crate) fn submitted(lists: &[This]) -> Vec<This> {
             tracing::info!(
                 finished_after_submit_us = finished.duration_since(thin_t0).as_micros() as u64,
                 queue_us = t.queue_us,
+                worker_resume_gap_us = t.worker_gap_us,
+                inline_resume_gap_us = t.inline_gap_us,
                 translate_us = t.translate_us,
                 longest_chunk_us = t.longest_chunk_us,
                 handoffs = t.handoffs, chunks,
@@ -2350,10 +2373,14 @@ mod scheduler_tests {
         let mut t = RecordingTrace { queued: Some(start), ..Default::default() };
         t.resume(start + Duration::from_micros(75));
         t.resume(start + Duration::from_micros(100));
+        t.started(start + Duration::from_micros(110), true);
         t.chunk(22);
+        t.started(start + Duration::from_micros(150), true);
         t.chunk(49);
         t.queued = Some(start + Duration::from_micros(200));
         t.resume(start + Duration::from_micros(250));
+        t.started(start + Duration::from_micros(260), false);
+        assert_eq!((t.worker_gap_us, t.inline_gap_us), (35, 10));
         assert_eq!((t.queue_us, t.translate_us, t.longest_chunk_us), (125, 71, 49));
     }
 }
