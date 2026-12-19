@@ -771,9 +771,7 @@ impl Lanes {
         {
             self.clock[class] = self.clock[class].max(self.now);
         }
-        let Some(lane) = self.lanes.get_mut(&id) else {
-            return;
-        };
+        let lane = self.lanes.get_mut(&id).expect("lane checked above");
         if lane.reads.is_empty() {
             lane.clock = lane.clock.max(self.lane_now[class]);
         }
