@@ -2795,6 +2795,10 @@ static HOST_MAX_WAVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU3
 // The old key stored one byte for NVIDIA. Keep both existing values stable.
 const NVIDIA: u8 = 1;
 const AMD: u8 = 2;
+
+pub(super) fn host_amd() -> bool {
+    host_vendor_key() == AMD
+}
 static HOST_VENDOR: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 fn vendor_key(vendor: u32) -> u8 {

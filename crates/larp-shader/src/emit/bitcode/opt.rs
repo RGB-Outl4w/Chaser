@@ -687,6 +687,9 @@ impl Module {
                     changed |= self.simplify_select_trees();
                     changed |= self.narrow_guarded_selects();
                     changed |= self.prune();
+                    if crate::emit::lower::host_amd() {
+                        changed |= self.branch_on_plain_conditions();
+                    }
                     let reached = if passes & DEAD != 0 {
                         let effects = self.effects();
                         Some(self.drop_dead_insts(&effects))
@@ -752,6 +755,10 @@ impl Module {
         }
         if passes & (LOADS | DEAD) == (LOADS | DEAD) {
             self.narrow_raw_loads();
+        }
+        // Later merges can introduce another negated condition.
+        if passes & FOLD != 0 && crate::emit::lower::host_amd() {
+            self.branch_on_plain_conditions();
         }
         if passes & DEAD != 0 {
             self.drop_dead();
@@ -1024,6 +1031,31 @@ impl Module {
             idom,
             depth,
         }
+    }
+
+    // silverspell03 #3969, iceboerg00 / larp-amd via VODKA 6c80430.
+    /// The shadow classifier loses direct light on an RX 7800 XT when a
+    /// branch consumes `xor i1 c, true`. Keep the edges and phi predecessors
+    /// identical by exchanging the destinations once per negation.
+    fn branch_on_plain_conditions(&mut self) -> bool {
+        let mut changed = false;
+        for b in 0..self.blocks.len() {
+            let Some(Term::CondBr(mut c, mut t, mut f)) = self.blocks[b].term else {
+                continue;
+            };
+            if t == f {
+                continue;
+            }
+            // Unreachable blocks can contain cyclic definitions.
+            for _ in 0..64 {
+                let Some(inner) = self.bool_not(c) else { break };
+                c = inner;
+                std::mem::swap(&mut t, &mut f);
+                changed = true;
+            }
+            self.blocks[b].term = Some(Term::CondBr(c, t, f));
+        }
+        changed
     }
 
     fn bool_not(&self, v: V) -> Option<V> {
@@ -8057,6 +8089,29 @@ impl Module {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classifier_exchanges_targets_and_preserves_the_loop_phi() {
+        let mut m = Module::default();
+        let [entry, head, end] = [(); 3].map(|_| m.new_block());
+        let i1 = m.int(1);
+        let cond = m.phi(head, i1);
+        let yes = m.bool(true);
+        m.terminate(entry, Term::Br(head));
+        let not = m.bin(head, Bin::Xor, yes, cond);
+        m.set_phi(cond, vec![(yes, entry), (not, head)]);
+        m.terminate(head, Term::CondBr(not, head, end));
+        m.terminate(end, Term::Ret);
+        assert!(m.branch_on_plain_conditions());
+        assert!(
+            matches!(m.term(head), Some(Term::CondBr(c, t, f)) if (c, t, f) == (cond, end, head))
+        );
+        assert!(!m.branch_on_plain_conditions());
+        let V::Inst(p) = cond else { unreachable!() };
+        assert!(
+            matches!(&m.insts[p as usize].op, Op::Phi(inc) if inc.as_slice() == [(yes, entry), (not, head)])
+        );
+    }
     use crate::emit::shader::Shader;
 
     fn instruction(m: &Module, v: V) -> &Op {
