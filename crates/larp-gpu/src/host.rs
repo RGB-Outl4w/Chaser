@@ -1723,10 +1723,10 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
     let mut removed = false;
     if let Some(host) = host() {
         // SAFETY: a plain query.
-        if let Err(e) = unsafe { host.device.GetDeviceRemovedReason() } {
+        let reason = unsafe { host.device.GetDeviceRemovedReason() }.err();
+        if reason.is_some() {
             removed = true;
             host.report_removal(&[]);
-            text.push_str(&format!("; device removed: {e}"));
             log_removal_context();
         }
         match host.log_messages() {
@@ -1737,6 +1737,10 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
                  VKD3D_DEBUG=err)",
             ),
             None => {}
+        }
+        // Keep the terminal reason parseable even with debug layer details.
+        if let Some(e) = reason {
+            text.push_str(&format!("; device removed: {e}"));
         }
     }
     tracing::error!("{text}");
