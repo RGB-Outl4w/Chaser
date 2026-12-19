@@ -504,6 +504,16 @@ namespace Chaser
             var amd=new Gpu{Vendor=0x1002,Name="Radeon",Shader=0x66,Supported=true,Uma=1};
             Check(!MorePresets.Choices(older,p).ContainsKey("2x") && MorePresets.Choices(older,p).ContainsKey("xess") &&
                 MorePresets.Choices(null,p).Count==0,"generation hardware limits");
+            foreach(var device in new[]{rtx,older,amd})
+                foreach(var tier in Profiles.Presets)
+                {
+                    var card=Profiles.ForCard(sample,tier,device);
+                    Profiles.Validate(card);
+                    Check(Profiles.CardTier(card,device)==tier && card["Generation"]=="off" && card["Cap"]=="30" &&
+                        (device.Rtx ? card.Same(Profiles.Preset(sample,tier)) :
+                        card["Upscaler"]==(tier=="Balanced"?"off":"fsr") && card["Ray"]=="off" && card["Reflex"]=="off"),
+                        device.Name+" card "+tier);
+                }
             var otherMenu=MorePresets.Choices(amd,p);
             Check(!otherMenu.ContainsKey("compact") && !otherMenu.ContainsKey("dxcache") &&
                 otherMenu["xess"]["Upscaler"]=="fsr" && otherMenu["xess"]["Reflex"]=="off","integrated Radeon choices");

@@ -7,14 +7,14 @@
 <p align="center"><strong>An Xbox Series compatibility layer for Windows x64</strong></p>
 
 <p align="center">
-  <a href="https://github.com/RGB-Outl4w/Chaser/releases/tag/v1.0.3"><img alt="Release v1.0.3" src="docs/badges/release.svg"></a>
+  <a href="https://github.com/RGB-Outl4w/Chaser/releases/tag/v1.0.4"><img alt="Release v1.0.4" src="docs/badges/release.svg"></a>
   <img alt="Windows 10 and 11 x64" src="docs/badges/windows.svg">
   <img alt="Launcher languages English and Russian" src="docs/badges/languages.svg">
   <a href="LICENSE"><img alt="GPL-3.0-or-later" src="docs/badges/license.svg"></a>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/RGB-Outl4w/Chaser/releases/download/v1.0.3/Chaser-1.0.3-win-x64.zip">Download for Windows</a></strong>
+  <strong><a href="https://github.com/RGB-Outl4w/Chaser/releases/download/v1.0.4/Chaser-1.0.4-win-x64.zip">Download for Windows</a></strong>
   &nbsp; · &nbsp; <a href="chaser-launcher/README.en.md">English guide</a>
   &nbsp; · &nbsp; <a href="chaser-launcher/README.ru.md">Руководство на русском</a>
   &nbsp; · &nbsp; <a href="chaser-launcher/BUILD.md">Build from source</a>
@@ -56,6 +56,8 @@ Supply your own complete, lawfully obtained installation and compatible external
 These are the tested conditions and prerequisites. Hardware detection alone cannot predict performance. On systems with multiple GPUs, check the rendering adapter in **Advanced**. The adapter driving the display can be different.
 
 ### Choose a profile
+
+Start with **Balanced**. The home screen shows the output size, image mode, ray tracing and frame generation selection. Use **Check or set up** there to verify optional components. On supported non-RTX adapters, selecting Balanced uses the game upscaler. Performance and Quality offer experimental FSR. The measurements below are from the RTX reference system.
 
 | Profile | Measured internal resolution at 1080p | Use it when… |
 | --- | --- | --- |

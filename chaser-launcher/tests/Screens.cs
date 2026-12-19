@@ -125,6 +125,22 @@ namespace Chaser
                         }
                     }
                     Checks.Check(true,code+" "+width+" all tabs via clicks");
+                    Navigate("Presets");Pump();
+                    var originalCard=draft.Copy();
+                    var currentCard=Profiles.CardTier(draft,Gpu);
+                    if(currentCard!="Custom")ApplyPreset(currentCard);
+                    Checks.Check(page=="Presets" && draft.Same(originalCard) &&
+                        !Descendants<Button>(pane).Any(b=>AutomationProperties.GetName(b)==T("fgCheck")),
+                        code+" native preset stays on home "+width);
+                    draft=originalCard.Copy();draft["Scale"]="native";draft["Generation"]="2x";
+                    Render(true);Pump();
+                    var setupButton=Descendants<Button>(pane).Single(b=>AutomationProperties.GetName(b)==T("fgCheck"));
+                    Checks.Check(setupButton.TranslatePoint(new Point(setupButton.ActualWidth,0),pane).X<=pane.ActualWidth &&
+                        Descendants<TextBlock>(pane).Any(t=>t.Text.Contains(T("fg.2x"))) &&
+                        Descendants<TextBlock>(pane).Any(t=>t.Text.Contains("DLAA M")),
+                        code+" visible generation and setup on home "+width);
+                    if(width==860)Shot(code+"-generated-home-"+width);
+                    draft=originalCard;Render(true);Pump();
                     if(width<=1160)
                     {
                         Navigate("Advanced");Pump();

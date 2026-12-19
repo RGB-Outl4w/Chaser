@@ -26,6 +26,7 @@ namespace Chaser
             field.IsEnabled=reason=="";
             var saved=bindings==null?store.Saved:Profiles.Map(store.Saved);
             string hint=reason==""?T("hint."+key):T(reason);
+            if(key=="Workers" && current=="warm" && !draft.On("FullPrecompile"))hint=T("needsFull");
             if(key=="GpuTrial" || key=="Adaptive")
             {
                 string problem=Experiments.Reason(Gpu,draft);

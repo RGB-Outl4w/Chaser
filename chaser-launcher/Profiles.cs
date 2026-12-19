@@ -141,6 +141,22 @@ namespace Chaser
             result["Scale"] = preset == "Quality" ? "ultra" : preset == "Performance" ? "balanced" : "quality";
             return result;
         }
+        // A selected adapter can change after importing a profile. Only adapt
+        // the proposal. Leave saved settings alone until the user accepts.
+        public static Bag ForCard(Bag source,string preset,Gpu gpu)
+        {
+            var next=Preset(source,preset);
+            if(gpu==null || !gpu.Supported)return next;
+            next=Hardware.ForAdapter(gpu,next);
+            if(!gpu.Rtx && preset!="Balanced")next["Upscaler"]="fsr";
+            return next;
+        }
+        public static string CardTier(Bag profile,Gpu gpu)
+        {
+            foreach(var key in Presets)
+                if(profile.Same(ForCard(profile,key,gpu)))return key;
+            return "Custom";
+        }
         public static string Classify(Bag profile)
         {
             foreach (var preset in Presets)

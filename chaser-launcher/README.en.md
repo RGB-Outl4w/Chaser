@@ -14,7 +14,7 @@
 
 Use Windows 10/11 x64 with an AVX2 CPU, current D3D12 drivers, Shader Model 6.6, [.NET Framework 4.8 or later](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) and the [Visual C++ v14 x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). Automatic setup requires internet access only while downloading files.
 
-The tested PC has a Ryzen 7 7800X3D and an RTX 5060 with 8 GiB. The presets use GeForce RTX, DLSS and hardware ray tracing. Pick the discrete adapter in **Advanced** if necessary. Settings lists the rendering device and the GPU driving the primary display separately. For other hardware review the compatibility messages before launching. The game upscaler, Reflex off and RT off are available as custom options where supported. Other GPUs have not been qualified for these presets.
+The tested PC has a Ryzen 7 7800X3D and an RTX 5060 with 8 GiB. The measurements below use GeForce RTX, DLSS and hardware ray tracing. Pick the discrete adapter in **Advanced** if necessary. Settings lists the rendering device and the GPU driving the primary display separately. For other hardware review the compatibility messages before launching. The game upscaler, Reflex off and RT off are available as custom options where supported. Other GPUs have not been qualified for these presets.
 
 Check **Settings → Hardware → Rendering device** for mesh shader support. Some objects may be missing on a GPU without this feature, even if it supports Shader Model 6.6. You can still try that GPU or choose another one.
 
@@ -57,14 +57,18 @@ For a smaller allowance use **Advanced → Decoded disk cache**. A lower cap lea
 
 ## Playing and configuring
 
-- **Presets** target 30 rendered FPS with 1080p output, RT and DLSS model M. The measured input sizes were 1120×624 for Performance, 1280×720 for Balanced and 1472×832 for Quality. Clearer detail can cost time and VRAM. A demanding road test averaged about 25 rendered FPS. No generated frames are enabled.
+- **Presets** on the RTX reference PC target 30 rendered FPS with 1080p output, RT and DLSS model M. The measured input sizes were 1120×624 for Performance, 1280×720 for Balanced and 1472×832 for Quality. Clearer detail can cost time and VRAM. A demanding road test averaged about 25 rendered FPS. No generated frames are enabled.
 - **Advanced** shows changes, dependencies, VRAM estimates and reversible reductions. Save before closing or confirm on Play. Changes take effect at the next launch. Observer, query reuse and the Chaser F10 theme are optional experiments. In **Settings** you can duplicate, compare, rename, export and import profiles. Exported profiles omit personal paths, names and saves.
 - **Controls** offers Auto, keyboard and mouse, Xbox or PlayStation prompts. Use Classic in the game for Hybrid or RDR2-inspired and Default for Standard. Choose a context to remap shared actions. With keyboard driving enabled, W/S accelerate and brake. Auto switches icons with input.
 - At player selection, press Enter or A, or click the **PLAYER** prompt. If the screen has just appeared, give it a moment to finish loading. F10 opens and closes the in-game settings panel. The panel uses English in both launcher languages. Change entries marked “launcher” in Chaser before the next start.
 - In the launcher use Tab, arrows, Enter, Esc, Ctrl+1 through Ctrl+5, Ctrl+S, Ctrl+Z and Ctrl+Enter. With an XInput controller use the D-pad, A/B, LB/RB for pages and Start to launch. To bypass **Launch directly**, hold Shift while starting Chaser or run `Chaser.exe --setup`.
 - **Performance** shows local native intervals, p99, long frames, compile waits and sampled memory. Sessions include menus and loading. Display cadence is unmeasured. CSV export contains numeric metrics only. Turn off local history in Settings to stop saving future summaries. No account or automatic uploads.
 
-**More presets** previews additional 1080p profiles, single-setting comparisons and experiments for your adapter. The list skips settings already in use. Duplicate your profile in Settings to keep a reference. Check optional components in Advanced before playing.
+**More presets** previews additional 1080p profiles, single-setting comparisons and experiments for your adapter. The list skips settings already in use. Duplicate your profile in Settings to keep a reference. When you select Frame Generation or FSR, choose **Check or set up** on Presets to verify the included components.
+
+**Choosing a preset** shows exactly what will change. On supported non-RTX adapters choose Balanced for the game upscaler. Performance and Quality use experimental FSR on those adapters. Preset buttons turn off unsupported hardware ray tracing. Imported and saved settings stay unchanged until you accept and save.
+
+**Split lighting passes** distributes lighting across CPU threads. Check mirrors and shadows in motion. **Frame pacing catch-up** lets a short wait use the latest missed tick. **Warm start** under pipeline workers can add workers during full precompilation when cache hits and memory allow. These experiments are off by default. Try one at a time and switch back if motion or image quality worsens.
 
 **Adaptive** under **Keep fewer pipelines in RAM** is experimental. It extends **Last session** with previously drawn pipelines that caused waits of 50 ms or more. The launcher ranks up to 192 slow keys from your cache. It requires full precompilation and works independently of Pipeline assist. With no valid recent session it uses **On**. New areas may still stutter.
 
@@ -82,7 +86,7 @@ If the selected profile is missing or damaged, Chaser offers to create a copy of
 
 For an upgrade, close both programs and copy the **contents** of the new player folder over the old one. Keep `User`, `Storage` and any external folders. If Chaser reports unexpected engine files, rename only `Engine` to a backup and extract the complete player ZIP again. For a genuinely incompatible cache, **Start a new cache** keeps the old folder on disk and starts a separate cache. Leave room for both. Never ship a used installation, personal logs, game content or saves. The separate source ZIP is for developers.
 
-Keep your cache when upgrading from 1.0.3. Chaser reuses compatible NVIDIA translations and driver data. A change to Radeon shader translation means those shaders need to be prepared again. The first launch can take longer.
+Keep your cache when upgrading from 1.0.3. Shader translation changes can trigger a one-time shader and pipeline rebuild. Compatible driver entries remain available.
 
 ## NVIDIA stability and optional experiments
 

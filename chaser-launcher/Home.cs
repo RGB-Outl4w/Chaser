@@ -31,7 +31,7 @@ namespace Chaser
         }
         FrameworkElement Presets()
         {
-            string tier=Profiles.Classify(draft);
+            string tier=Profiles.CardTier(draft,Gpu);
             bool rec=tier=="Balanced" && Gpu!=null && Gpu.Name.Contains("RTX 5060") && Gpu.Uma==0 && Gpu.Vram>=7300*Space.MiB;
             var grid=Rows(-1,15,151);
             var hero=new Grid();
@@ -43,10 +43,13 @@ namespace Chaser
             hero.Place(tint);
             var intro=Text(T(rec?"recommended":tier=="Custom"?"userProfile":"preset").ToUpper(lang.Code=="ru"?new System.Globalization.CultureInfo("ru-RU"):System.Globalization.CultureInfo.InvariantCulture),16,Amber,true);
             var headline=Text(T("tier."+tier),lang.Code=="ru"?39:47,Ink,true);headline.FontWeight=FontWeights.Bold;
-            var summary=T("nativeTarget",draft["Cap"]);
-            string size=draft["Output"].Split('x')[1]+"p";
+            var summary=Generation.Requested(draft)
+                ? T("generatedTarget",draft["Cap"],Metric("Generation",draft["Generation"]))
+                : T("nativeTarget",draft["Cap"]);
+            string size=Metric("Output",draft["Output"]);
             string up=draft["Upscaler"]=="off"?"TAAU":draft["Scale"]=="native"?"DLAA":
                 (draft["Upscaler"]=="fsr"?"FSR ":"DLSS ")+T("scale."+draft["Scale"]);
+            if(draft["Upscaler"]=="dlss")up+=" "+draft["Model"];
             string ray=T(draft["Ray"]=="hardware"?"rtOn":"rtOff");
             var details=Text(size+"   •   "+up+"   •   "+ray,16,Ink,false,true);
             details.MaxWidth=590;details.HorizontalAlignment=HorizontalAlignment.Left;
@@ -67,10 +70,24 @@ namespace Chaser
                         Generation.Requested(proposal) && proposal["Generation"]==id?"moreFg":
                         id=="assist" || id=="compact" || id=="dxcache"?"trial."+id:
                         id.StartsWith("no") || id.StartsWith("model")?"moreCompare":"moreBase";
-                    Preview(proposal,T("more."+id),T(hint));
+                    Preview(proposal,T("more."+id),T(hint)+(id=="fsrQuality"?"\n"+T("fsrPreset"):""));
                 });
                 more.Width=302;
                 actions.Children.Add(more.Gap(12,0));
+            }
+            // Keep the native path uncluttered. Reuse the same verification
+            // and consent flow as Advanced, including shared FSR dependencies.
+            bool generated=Generation.Requested(draft);
+            if(generated || draft["Upscaler"]=="fsr")
+            {
+                string reason=generated?Generation.Reason(Gpu,draft):"";
+                var setup=Act(T(reason==""?"fgCheck":"fgRequirements"),()=>{
+                    if(reason!=""){Navigate("Advanced");Tell(T("fgRequirements"),T(reason));return;}
+                    SetupGeneration(!generated);
+                });
+                setup.Height=42;
+                setup.Padding=new Thickness(13,6,13,6);
+                actions.Children.Add(setup.Gap(12,0));
             }
             var copy=V(intro,headline.Gap(0,1),Text(summary,21,Ink,true).Gap(0,1),details.Gap(0,8),actions.Gap(0,23));
             copy.VerticalAlignment=VerticalAlignment.Center;
@@ -89,7 +106,10 @@ namespace Chaser
                 var icon=Icon(new[]{"Speed","Balance","Gem"}[i],44,Amber);
                 icon.HorizontalAlignment=HorizontalAlignment.Left;
                 var n=Text(T("tier."+key),lang.Code=="ru" && key=="Performance"?20:24,Ink,true);n.FontWeight=FontWeights.Bold;
-                var sub=Text(T("desc."+key),lang.Code=="ru"?14:16,Ink,false,true);
+                var proposal=Profiles.ForCard(draft,key,Gpu);
+                string method=proposal["Upscaler"]=="fsr"?"FSR · "+T("labShort"):
+                    proposal["Upscaler"]=="off"?"TAAU":T("desc."+key);
+                var sub=Text(method,lang.Code=="ru"?14:16,Ink,false,true);
                 var column=V(icon,n.Gap(0,6),sub.Gap(0,4));column.VerticalAlignment=VerticalAlignment.Center;
                 inside.Place(column.Gap(22,0,12));
                 if(chosen)
@@ -100,8 +120,11 @@ namespace Chaser
                     AutomationProperties.SetItemStatus(card,T("selected"));
                 }
                 card.Content=inside;
-                card.ToolTip=T("presetTip",Metric("Scale",Profiles.Preset(draft,key)["Scale"]))+
-                    (key=="Balanced"?"\n"+T("roadResult"):"");
+                string methodName=proposal["Upscaler"]=="off"?"TAAU":
+                    (proposal["Upscaler"]=="fsr"?"FSR ":"DLSS ")+Metric("Scale",proposal["Scale"]);
+                card.ToolTip=T("presetTip",methodName,T(proposal["Ray"]=="hardware"?"rtOn":"rtOff"))+
+                    (key=="Balanced" && rec?"\n"+T("roadResult"):"");
+                AutomationProperties.SetHelpText(card,(string)card.ToolTip);
                 cards.Place(card,i*2);
             }
             grid.Place(cards,0,2);
@@ -125,9 +148,10 @@ namespace Chaser
         }
         void ApplyPreset(string key)
         {
-            var p=Profiles.Preset(draft,key);
-            if(p.Same(draft)){ Navigate("Advanced");return; }
-            Preview(p,T("tier."+key),T("presetPreview"));
+            var p=Profiles.ForCard(draft,key,Gpu);
+            if(p.Same(draft))return;
+            Preview(p,T("tier."+key),T("presetPreview")+
+                (p["Upscaler"]=="fsr"?"\n"+T("fsrPreset"):""));
         }
         void Preview(Bag proposal,string caption,string about)
         {
