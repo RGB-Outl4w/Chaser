@@ -1712,10 +1712,16 @@ pub(crate) fn line(frames: f64) {
 mod tests {
     use super::*;
 
+    thread_local! { static ACTIVE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+    fn test_pending(at: usize, len: usize) -> bool {
+        ACTIVE.get().wrapping_sub(at) < len
+    }
+
     #[test]
     fn pending_shared_slots_survive_trim_and_last_owner() {
-        thread_local! { static ACTIVE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
-        IN_FLIGHT.get_or_init(|| |at, len| ACTIVE.get().wrapping_sub(at) < len);
+        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        IN_FLIGHT.get_or_init(|| test_pending);
         for gpu in [false, true] {
             with_map_pool(PAGE as u64, 1, |t, st| {
                 let base = st.slots(t, 3, gpu).unwrap();
@@ -2121,7 +2127,7 @@ mod tests {
                     peak: TEST_PEAK.as_ptr() as usize,
                     categories: TEST_CATEGORIES[0].as_ptr() as usize,
                 },
-                |_, _| false,
+                test_pending,
                 None,
             );
             let len = pages * PAGE;
