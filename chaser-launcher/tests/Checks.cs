@@ -37,6 +37,7 @@ namespace Chaser
         {
             try
             {
+                Program.RestrictDllSearch();
                 if(args.Length<2)throw new Exception("Checks <unit|ui|route|setup-only|check|shaders|online|tools> <external test folder>");
                 Output=Path.GetFullPath(args[1]);
                 if(Files.InCheckout(Output))throw new Exception("Checks require an external QA directory");
@@ -331,7 +332,8 @@ namespace Chaser
                 !Runtime.CanBind(verified.Concat(new[]{"bound support.dll: 1 missing"})),"version, save identity and required imports");
             s.Install["Game"]=folder;s.Install["Shaders"]=folder;
             Environment.SetEnvironmentVariable("LARP_INPUT_SCRIPT","should not leak");
-            string[] lab={"CHASER_TRIAL_MODE","CHASER_TRIAL_WARM","CHASER_FLIGHT_PREFIX","CHASER_TEMPORAL_GI",
+            string[] lab={"CHASER_SPLIT_LIGHTING","LARP_FRAME_CATCH_UP","CHASER_WARM_BURST",
+                "CHASER_TRIAL_MODE","CHASER_TRIAL_WARM","CHASER_FLIGHT_PREFIX","CHASER_TEMPORAL_GI",
                 "CHASER_TILE_TRACE","CHASER_RT_LIFETIME","CHASER_FRAME_LINKS","CHASER_WARP_COVERAGE"};
             foreach(string k in lab) Environment.SetEnvironmentVariable(k,"1");
             Environment.SetEnvironmentVariable("LARP_LAZY_PIPELINES","0");
@@ -413,6 +415,10 @@ namespace Chaser
             Check(sample.Finish(0,s.Saved,g.Id).On("FgReported"),"Streamline telemetry");
             foreach (var t in Profiles.Presets)
             {
+                s.Saved["SplitLighting"]="1";
+                s.Saved["CatchUp"]="1";
+                s.Saved["Workers"]="warm";
+                s.Saved["FullPrecompile"]="1";
                 s.Saved=Profiles.Preset(s.Saved,t);
                 var opts=Runtime.Plan(s,g,new Session(),true).EnvironmentVariables;
                 Check(lab.All(k=>opts[k]==null) && opts["LARP_FRAME_WARP"]=="off" && opts["LARP_HEAP_DIRECT"]=="0","lab isolation "+t);
