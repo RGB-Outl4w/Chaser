@@ -5060,10 +5060,14 @@ impl State {
             temporal::finish(self, list, c);
         }
         let asked = [x, y, z];
-        let [x, y, z] = if threads { groups_of(p, asked) } else { asked };
+        let groups = if threads { groups_of(p, asked) } else { asked };
+        let ([x, y, z], clamped) = clamp_direct_dispatch(groups, p.group_base.is_some());
+        if clamped {
+            once!(?groups, "dispatch: clipped dimensions without a supported group offset");
+        }
         #[cfg(feature = "diagnostics")]
         if threads {
-            let all = |n: [u32; 3]| n.iter().map(|n| u64::from(*n)).product();
+            let all = |n: [u32; 3]| n.into_iter().map(u64::from).fold(1, u64::saturating_mul);
             crate::list::note_dispatch_x(all(asked), all([x, y, z]));
         }
         #[cfg(feature = "diagnostics")]
@@ -5085,11 +5089,9 @@ impl State {
                 // SAFETY: an open list with everything set; the parameter
                 // and dword are the pipeline's.
                 unsafe {
-                    let mut base = 0;
-                    while base < x {
+                    for (base, count) in direct_dispatch_parts(x) {
                         list.list.SetComputeRoot32BitConstant(param, base, dword);
-                        list.list.Dispatch((x - base).min(crate::indirect::PART), y, z);
-                        base += crate::indirect::PART;
+                        list.list.Dispatch(count, y, z);
                     }
                     list.list.SetComputeRoot32BitConstant(param, 0, dword);
                 }
@@ -9431,4 +9433,69 @@ mod lasts_tests {
         assert_eq!(pool.len(), 0);
         assert_eq!(pool.bytes(), 0);
     }
+}
+
+/// Only pipelines with a group-base constant can recover the excess X
+/// groups. Other oversized axes lose their tails to keep Dispatch legal.
+/// Adapted from recompdev/tequila 49973e7 (GPL-3.0), larp-more-better
+/// v0.6.1 #100 (GPL-3.0-or-later).
+fn clamp_direct_dispatch(groups: [u32; 3], has_group_base: bool) -> ([u32; 3], bool) {
+    let limit = crate::indirect::PART;
+    let [x, y, z] = groups;
+    let out = [if has_group_base { x } else { x.min(limit) }, y.min(limit), z.min(limit)];
+    (out, out != groups)
+}
+
+/// Advance by the actual count, keeping the running total bounded by X.
+fn direct_dispatch_parts(x: u32) -> impl Iterator<Item = (u32, u32)> {
+    let mut base = 0;
+    std::iter::from_fn(move || {
+        let count = (x - base).min(crate::indirect::PART);
+        if count == 0 {
+            return None;
+        }
+        let part = (base, count);
+        base += count;
+        Some(part)
+    })
+}
+
+#[cfg(test)]
+mod dispatch_limits {
+    use super::*;
+    #[test]
+    fn direct_dispatch_clamps_only_unsplittable_axes() {
+        const MAX: u32 = u32::MAX;
+        for split in [false, true] {
+            for groups in [[0; 3], [65_535; 3], [0, 65_535, 1]] {
+                assert_eq!(clamp_direct_dispatch(groups, split), (groups, false));
+            }
+            for x in [65_536, 131_072, MAX] {
+                let kept = if split { x } else { 65_535 };
+                assert_eq!(clamp_direct_dispatch([x, 1, 1], split), ([kept, 1, 1], !split));
+                assert_eq!(clamp_direct_dispatch([x, 65_536, 2], split), ([kept, 65_535, 2], true));
+                assert_eq!(clamp_direct_dispatch([x, 0, MAX], split), ([kept, 0, 65_535], true));
+                assert_eq!(clamp_direct_dispatch([x, MAX, MAX], split), ([kept, 65_535, 65_535], true));
+            }
+        }
+    }
+
+    #[test]
+    fn direct_dispatch_parts_cover_x_exactly_through_u32_max() {
+        use crate::indirect::PART;
+        assert_eq!(direct_dispatch_parts(131_072).collect::<Vec<_>>(), [(0, PART), (PART, PART), (2 * PART, 2)]);
+        for x in [0, 1, 65_535, 65_536, 131_072, u32::MAX - 1, u32::MAX] {
+            let mut parts = direct_dispatch_parts(x);
+            let mut total = 0u64;
+            for _ in 0..x.div_ceil(PART) {
+                let (base, count) = parts.next().unwrap();
+                assert_eq!(u64::from(base), total);
+                assert!((1..=PART).contains(&count));
+                total += u64::from(count);
+            }
+            assert_eq!(total, u64::from(x));
+            assert_eq!(parts.next(), None);
+        }
+    }
+
 }
