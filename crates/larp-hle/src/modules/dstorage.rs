@@ -272,6 +272,7 @@ static FACTORY_VTABLE: Methods<16> = Methods([
 
 struct File {
     generation: u64,
+    length: Option<u64>,
     file: std::fs::File,
     /// Per-worker reopened handles so concurrent `seek_read` calls don't
     /// serialize on Windows' kernel `FILE_OBJECT` lock (#3951, ~4x faster).
@@ -286,6 +287,7 @@ impl File {
     fn new(file: std::fs::File, id: Option<store::FileId>) -> Self {
         static NEXT_OPEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self {
+            length: file.metadata().ok().map(|m| m.len()),
             generation: NEXT_OPEN.fetch_add(1, Ordering::Relaxed),
             file,
             readers: Mutex::new(Vec::new()),
@@ -1213,9 +1215,18 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         // at the failed request (runs amd-C and amd-C2, seconds after the
         // world's first frame). It is read beside and copied in: our copy
         // faults into the guard like the title's own writes.
-        let bounce = options & MEMORY_SOURCE == 0;
+        let file = options & MEMORY_SOURCE == 0;
+        if file {
+            check_file_range(request)?;
+        }
+        // Only a private mip hold can accept a partial kernel write. On
+        // failure landed(false) drops it. Title guards still need the bounce.
+        let bounce = file && !matches!(into, Some(Destination::Buffer(_)));
         return stats::timed(Phase::Write, || {
             into_destination(request, into, size, |out| {
+                if size == 0 {
+                    return Ok(0);
+                }
                 if !bounce {
                     return read_into(request, out).map(|()| size);
                 }
@@ -1451,9 +1462,25 @@ fn read_source(request: &Request) -> Result<Cow<'static, [u8]>, HRESULT> {
         let bytes = unsafe { std::slice::from_raw_parts(request.source.cast(), size) };
         return Ok(Cow::Borrowed(bytes));
     }
-    let mut bytes = vec![0; size];
+    check_file_range(request)?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(size).map_err(|_| E_OUTOFMEMORY)?;
+    bytes.resize(size, 0);
     read_into(request, &mut bytes)?;
     Ok(Cow::Owned(bytes))
+}
+
+// Only called for held file requests with a validated non-null source.
+fn check_file_range(request: &Request) -> Result<(), HRESULT> {
+    if request.source_size != 0 {
+        let end = request.offset.checked_add(u64::from(request.source_size)).ok_or(END_OF_FILE)?;
+        // SAFETY: the scheduler holds this file until completion.
+        let file = unsafe { &*request.source.cast::<Instance<File>>() };
+        if file.state.length.is_some_and(|len| end > len) {
+            return Err(END_OF_FILE);
+        }
+    }
+    Ok(())
 }
 
 /// Fills `out` (the source size) from the request's file or memory.
@@ -1680,6 +1707,53 @@ mod queue_tests {
             now: 0,
             lane_now: [0; 4],
         }
+    }
+
+    #[test]
+    fn plain_file_reads_use_the_mip_hold_directly_and_clear_the_tail() {
+        use larp_gpu::mips;
+
+        let path = std::env::temp_dir().join(format!("larp-dstorage-mip-{}.bin", std::process::id()));
+        std::fs::write(&path, b"hello").unwrap();
+        let mut state = File::new(std::fs::File::open(&path).unwrap(), None);
+        // Simulate a short read after a successful range check.
+        state.length = Some(8);
+        let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), state);
+        for (offset, size, expected) in [
+            (2, 3, Ok(())),
+            (0, 8, Err(END_OF_FILE)),
+            (u64::MAX, 3, Err(END_OF_FILE)),
+            (u64::MAX, 0, Ok(())),
+        ] {
+            // A detached read has a real pooled buffer and hold but drops
+            // the bytes at landing without creating a GPU texture.
+            let at = mips::read_into(mips::HANDLE, 0, 8);
+            let into = mips::destination(at as usize, 8);
+            assert!(matches!(into, Destination::Buffer(_)));
+            // SAFETY: our hold covers all eight bytes, with no other writer.
+            unsafe { at.write_bytes(0xa5, 8) };
+            let request = Request {
+                destination: at.cast(),
+                destination_size: 8,
+                source: file.cast_const(),
+                offset,
+                ..test_req(size, 0)
+            };
+            let result = execute(&request, Some(&into));
+            assert_eq!(result.map(drop), expected);
+            // SAFETY: execution is complete and the hold remains live.
+            let out = unsafe { std::slice::from_raw_parts(at, 8) };
+            match size {
+                0 => assert_eq!(out, &[0; 8]),
+                3 if offset == 2 => assert_eq!(out, b"llo\0\0\0\0\0"),
+                3 => assert_eq!(out, &[0xa5; 8]),
+                8 => assert_eq!(out, b"hello\xa5\xa5\xa5"),
+                _ => unreachable!(),
+            }
+            mips::landed(into, expected.is_ok());
+        }
+        release::<File>(file.cast());
+        std::fs::remove_file(path).unwrap();
     }
 
     fn test_req(source_size: u32, options: u64) -> Request {
