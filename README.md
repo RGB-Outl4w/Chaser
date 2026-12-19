@@ -137,7 +137,11 @@ Include the Chaser version, Windows version, GPU and driver, preset, output reso
 
 **[VODKA](https://github.com/skuza-oss/vodka)** is the foundation of Chaser. Thank you to **skuza and the VODKA contributors** for the codebase Chaser was built from, the Windows runtime, rendering work, tooling and the public record of fixes and experiments. Chaser is an independent fork. The [VODKA v0.7.6 README and original credits](https://github.com/skuza-oss/vodka/blob/0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc/README.md#license-and-credits) document the lineage behind this work.
 
-Selected changes from [VODKA v0.7.7 and its contributors](https://github.com/skuza-oss/vodka/releases/tag/v0.7.7) cover frame pacing, resource lifetimes, memory use, audio and shader discovery. Chaser keeps its existing shader cache keys and external shader inventory. Keep your cache folder when updating Chaser.
+Selected changes from [VODKA v0.7.7 and its contributors](https://github.com/skuza-oss/vodka/releases/tag/v0.7.7) cover frame pacing, resource lifetimes, memory use, audio and shader discovery. The [v0.8.0 engine changes](https://github.com/skuza-oss/vodka/tree/7fc1ea06e380a0159d895c24743615d24f23bcdc) and [v0.8.1 launcher fixes](https://github.com/skuza-oss/vodka/tree/da4549a766325faecbd58d7c0b830b1614d2b44b) also informed Chaser's streaming, GPU scheduling, rendering and Windows DLL search changes.
+
+Thanks to skuzadev, v8816, CHampppppppp, akaydesu, QuantumOracle, liandraraiane, Finesse9x, Htaie, PengVIn, EmanuelErnesto, faisalkindi, slashkeyvalue, silverspell03, hodenbaer, hombx, HombaGay420, iGlideForever, Vukolak, CoverRat, mirjomi, VGLALALA, andrewpozdnakov7-jpg, Kal0s-design and the contributors to Tequila, larp-more-better and LarpCity for the original fixes and investigations.
+
+Keep your cache folder when updating. The cache format and external shader inventory are unchanged. Shader translation changes can rebuild shaders and pipelines on first use. Compatible driver entries remain available.
 
 ### Foundations and community projects
 
