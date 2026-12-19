@@ -120,6 +120,7 @@ fn reserve_in<T: Clone>(
     let grow = !pool.creating && pool.arenas.len() < SCRATCH_ARENAS;
     let mut choice = None;
     let mut best = 3;
+    let mut best_used = 0;
     for arena in &pool.arenas {
         // Only this lock can give out a new reference to a retired arena.
         let idle = Arc::strong_count(arena) == 1;
@@ -139,10 +140,13 @@ fn reserve_in<T: Clone>(
         } else {
             continue;
         };
-        if rank < best {
+        // Preserve the longest contiguous tail within a frame, keeping
+        // the existing retired/old-frame priority and pool-order ties.
+        if rank < best || (rank == 0 && best == 0 && at > best_used) {
             best = rank;
+            best_used = at;
             choice = Some((arena, at, last));
-            if rank == 0 {
+            if rank == 0 && at + len == SCRATCH_BYTES {
                 break;
             }
         }
@@ -395,6 +399,21 @@ mod tests {
         assert!(!Arc::ptr_eq(&second.2, &reused.2));
         assert!(reserve(SCRATCH_BYTES + 1).is_none());
         assert!(reserve(u64::MAX).is_none());
+    }
+
+    #[test]
+    fn scratch_best_fit_leaves_room_for_a_larger_mip() {
+        for reuse in [false, true] {
+            let pool = Mutex::new(ScratchPool::new());
+            let reserve = |bytes| reserve_in(&pool, bytes, Some, reuse, 2).unwrap();
+            let a = reserve(SCRATCH_BYTES / 2);
+            let b = reserve(SCRATCH_BYTES - 512);
+            let c = reserve(512);
+            assert!(Arc::ptr_eq(&b.2, &c.2));
+            let d = reserve(SCRATCH_BYTES / 2);
+            assert!(Arc::ptr_eq(&a.2, &d.2));
+            assert_eq!(d.1, SCRATCH_BYTES / 2);
+        }
     }
 
     #[test]
