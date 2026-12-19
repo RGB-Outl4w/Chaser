@@ -758,9 +758,9 @@ impl Lanes {
 
     /// Moves a queue's enqueued commands to the workers (on the title's
     /// Submit, or because the queue fills).
-    fn submit(&mut self, id: u64) {
+    fn submit(&mut self, id: u64) -> bool {
         let Some(class) = self.lanes.get(&id).map(|l| l.class) else {
-            return;
+            return false;
         };
         // A class that had nothing waiting starts from now, not from the
         // credit it left behind.
@@ -790,7 +790,9 @@ impl Lanes {
             }
         }
         lane.flush();
-        stats::depth(self.lanes.values().map(|l| l.reads.len()).sum());
+        let depth = self.lanes.values().map(|l| l.reads.len()).sum();
+        stats::depth(depth);
+        depth != 0
     }
 }
 
@@ -1147,8 +1149,11 @@ extern "system" fn submit(this: QueueRef) {
     let mut lanes = scheduler.lock();
     let pending = lanes.lanes.get(&id).map_or(0, |l| l.unsubmitted.len());
     tracing::trace!(commands = pending, "dstorage: submit");
-    lanes.submit(id);
-    scheduler.work.notify_all();
+    let wake = lanes.submit(id);
+    drop(lanes);
+    if wake {
+        scheduler.work.notify_all();
+    }
 }
 
 /// Ends the queue whatever its reference count: what was not started never
@@ -1773,6 +1778,19 @@ mod queue_tests {
             tag: 0,
             name: std::ptr::null(),
         }
+    }
+
+    #[test]
+    fn submit_wakes_for_outstanding_reads_only() {
+        let mut lanes = test_lanes(16 << 20);
+        assert!(!lanes.submit(1));
+        lanes.lanes.insert(1, Lane::new(1, 8));
+        lanes.lanes.insert(2, Lane::new(0, 8));
+        assert!(!lanes.submit(1));
+        push_read(&mut lanes, 1, 4096);
+        assert!(lanes.submit(2));
+        let _read = lanes.start().unwrap();
+        assert!(!lanes.submit(1));
     }
 
     fn push_read(lanes: &mut Lanes, id: u64, source_size: u32) {
