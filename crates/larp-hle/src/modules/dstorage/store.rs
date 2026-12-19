@@ -530,6 +530,10 @@ pub(crate) struct FileId {
 }
 
 impl FileId {
+    pub(super) fn is_rpf(&self) -> bool {
+        self.path.ends_with(".rpf")
+    }
+
     pub(crate) fn of(path: &str, file: &std::fs::File) -> Option<FileId> {
         let meta = file.metadata().ok()?;
         let path: Box<str> = path.to_lowercase().into();

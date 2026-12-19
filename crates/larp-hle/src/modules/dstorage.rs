@@ -1328,8 +1328,12 @@ fn unpack(request: &Request, bc: u8, tables: Option<&Tables>, source: &[u8], out
         Some(tables) => stats::timed(Phase::Unpack, || bcpack::decode(bc, source, out, tables))
             .map(|()| out.len())
             .map_err(|e| fail(request, INVALID_DATA, &e.to_string())),
-        None => inflate(source, out).map_err(|hr| fail(request, hr, "zlib")),
+        None => inflate_request(request, source, out).map_err(|hr| fail(request, hr, "zlib")),
     }
+}
+
+fn inflate_request(request: &Request, source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
+    inflate(source, out).or_else(|first| inflate_cache::recover(request, source, out).map_err(|_| first))
 }
 
 /// Inflates a zlib stream into `out`, returning the bytes written. A stream
