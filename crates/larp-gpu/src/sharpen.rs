@@ -12,8 +12,8 @@
 //! When the upscaler runs pre-tonemap on linear, scene-referred HDR
 //! (`FFX_HDR`), naive sharpening creates dark halos around bright edges and
 //! spikes specular highlights into bloom blowups. Both RCAS and CAS wrap
-//! their taps in a hue-preserving perceptual Reinhard transform
-//! (`tm = sqrt(m / (1 + m))`), run in `[0, 1)`, and invert back to linear
+//! their taps in a hue-preserving transform with a square-root response
+//! near black (`tm = sqrt(log2(1 + m) / 16)`), then invert back to linear
 //! HDR with a local neighborhood radiance ceiling so highlights stay crisp
 //! without fireflies or halo rings.
 //!
@@ -143,28 +143,40 @@ RWTexture2D<float4> g_dst : register(u0);
 
 float3 sanitize(float3 c) {
     return float3(
-        (c.r > 0.0) ? min(c.r, 65000.0) : 0.0,
-        (c.g > 0.0) ? min(c.g, 65000.0) : 0.0,
-        (c.b > 0.0) ? min(c.b, 65000.0) : 0.0
+        (c.r > 0.0) ? min(c.r, 65504.0) : 0.0,
+        (c.g > 0.0) ? min(c.g, 65504.0) : 0.0,
+        (c.b > 0.0) ? min(c.b, 65504.0) : 0.0
     );
 }
 
+float max3(float3 v) {
+    return max(v.r, max(v.g, v.b));
+}
+
 float4 load_clamped(int2 p) {
-    int2 q = clamp(p, int2(0, 0), int2((int)g_width - 1, (int)g_height - 1));
+    int2 max_coord = max(int2((int)g_width - 1, (int)g_height - 1), int2(0, 0));
+    int2 q = clamp(p, int2(0, 0), max_coord);
     return g_src.Load(int3(q, 0));
 }
 
-float3 to_work(float3 c) {
-    c = sanitize(c);
 #if SHARPEN_HDR
-    // Hue-preserving perceptual Reinhard: maps linear [0, +inf) -> [0, 1)
-    // with ~gamma-2 perceptual spacing in shadows/midtones and smooth roll-off
-    // on bright specular highlights.
-    float m = max(c.r, max(c.g, c.b));
-    float tm = sqrt(m / (1.0 + m));
-    return (m > 1e-6) ? c * (tm / m) : float3(0.0, 0.0, 0.0);
+// Map the full finite FP16 range into [0, 1) without losing highlight
+// headroom to an inverse asymptote. Return hue-preserving work-space RGB along
+// with the linear maximum as its fourth component.
+float4 to_work_hdr_and_max(float3 raw_rgb) {
+    float3 c = sanitize(raw_rgb);
+    float m = max3(c);
+    float tm = sqrt(log2(1.0 + m) * (1.0 / 16.0));
+    float3 w = (m > 0.0) ? c * (tm / m) : float3(0.0, 0.0, 0.0);
+    return float4(w, m);
+}
+#endif
+
+float3 to_work(float3 c) {
+#if SHARPEN_HDR
+    return to_work_hdr_and_max(c).rgb;
 #else
-    return saturate(c);
+    return saturate(sanitize(c));
 #endif
 }
 
@@ -172,15 +184,14 @@ float3 from_work(float3 t, float max_linear) {
 #if SHARPEN_HDR
     t = max(t, 0.0);
     float tm = max(t.r, max(t.g, t.b));
-    if (tm <= 1e-6) {
+    if (tm <= 1e-7) {
         return float3(0.0, 0.0, 0.0);
     }
-    float u = min(tm, 0.9999);
-    float u2 = u * u;
-    float m = u2 / max(1.0 - u2, 1e-4);
-    // Bound linear peak relative to local neighborhood so highlights never
-    // spike near the Reinhard asymptote into bloom blowups or fireflies.
+    float u = min(tm, 1.0);
+    float m = exp2(u * u * 16.0) - 1.0;
+    // Limit overshoot both locally and at the FP16 storage boundary.
     m = min(m, max_linear * 1.25 + 0.25);
+    m = min(m, 65504.0);
     return t * (m / tm);
 #else
     return saturate(t);
@@ -189,10 +200,6 @@ float3 from_work(float3 t, float max_linear) {
 
 float fast_luma(float3 c) {
     return 0.25 * c.r + 0.5 * c.g + 0.25 * c.b;
-}
-
-float max3(float3 v) {
-    return max(v.r, max(v.g, v.b));
 }
 
 [numthreads(8, 8, 1)]
@@ -639,6 +646,77 @@ mod tests {
                 assert!(bytecode.len() > 64, "{} (hdr={hdr}) bytecode unexpectedly tiny", filter.label());
             }
         }
+    }
+
+    fn hlsl_sanitize(c: [f32; 3]) -> [f32; 3] {
+        let f = |v: f32| if v > 0.0 { v.min(65504.0) } else { 0.0 };
+        [f(c[0]), f(c[1]), f(c[2])]
+    }
+
+    fn hlsl_max3(v: [f32; 3]) -> f32 {
+        v[0].max(v[1].max(v[2]))
+    }
+
+    fn hlsl_to_work_hdr_and_max(raw: [f32; 3]) -> [f32; 4] {
+        let c = hlsl_sanitize(raw);
+        let m = hlsl_max3(c);
+        let tm = ((1.0 + m).log2() * (1.0 / 16.0)).sqrt();
+        let w = if m > 0.0 {
+            let scale = tm / m;
+            [c[0] * scale, c[1] * scale, c[2] * scale]
+        } else {
+            [0.0, 0.0, 0.0]
+        };
+        [w[0], w[1], w[2], m]
+    }
+
+    fn hlsl_from_work_hdr(t: [f32; 3], max_linear: f32) -> [f32; 3] {
+        let t = [t[0].max(0.0), t[1].max(0.0), t[2].max(0.0)];
+        let tm = hlsl_max3(t);
+        if tm <= 1e-7 {
+            return [0.0, 0.0, 0.0];
+        }
+        let u = tm.min(1.0);
+        let m = ((u * u * 16.0).exp2() - 1.0).min(max_linear * 1.25 + 0.25).min(65504.0);
+        let scale = m / tm;
+        [t[0] * scale, t[1] * scale, t[2] * scale]
+    }
+
+    #[test]
+    fn hdr_work_space_preserves_shadow_and_midtone_response() {
+        let shadow = hlsl_to_work_hdr_and_max([1e-5; 3])[0];
+        assert!((9.4e-4..9.6e-4).contains(&shadow));
+        assert_eq!(hlsl_to_work_hdr_and_max([1.0; 3])[0], 0.25);
+    }
+
+    #[test]
+    fn hdr_roundtrip_preserves_shadows_midtones_and_fp16_highlights() {
+        for peak in [0.0, 1e-5, 1e-4, 0.18, 1.0, 10.0, 65000.0, 65504.0] {
+            for rgb in [[peak; 3], [peak, peak * 0.5, peak * 0.125]] {
+                let [r, g, b, max_linear] = hlsl_to_work_hdr_and_max(rgb);
+                assert!((0.0..=1.0).contains(&r));
+                let restored = hlsl_from_work_hdr([r, g, b], max_linear);
+                for (actual, expected) in restored.into_iter().zip(rgb) {
+                    assert!(actual.is_finite() && (0.0..=65504.0).contains(&actual));
+                    // Near black, adding 1.0 before log2 rounds to the precision of 1.0.
+                    let tolerance = f32::EPSILON.max(1e-5 * expected);
+                    assert!((actual - expected).abs() <= tolerance, "{rgb:?} -> {restored:?}");
+                }
+                if peak == 65000.0 {
+                    assert!(restored[0] >= 64900.0);
+                } else if peak == 65504.0 {
+                    assert!(restored[0] >= 65000.0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hdr_spikes_stay_within_local_and_fp16_bounds() {
+        let bad = hlsl_to_work_hdr_and_max([f32::NAN, -1.0, f32::NEG_INFINITY]);
+        assert_eq!(bad, [0.0; 4]);
+        assert_eq!(hlsl_from_work_hdr([2.0, -1.0, 1.0], 1.0), [1.5, 0.0, 0.75]);
+        assert_eq!(hlsl_from_work_hdr([1.0; 3], 65504.0), [65504.0; 3]);
     }
 
     #[test]
