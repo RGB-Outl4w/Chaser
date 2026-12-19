@@ -2496,58 +2496,112 @@ fn sync_driver_compiler_priority(bulk: bool) {
     }
 }
 
+// Only a real sequence of accepted driver blobs qualifies. An old
+// manifest alone cannot distinguish a warm cache from a changed driver.
+fn warm_target(steady: usize, ceiling: usize, free: Option<(u64, u64)>) -> usize {
+    let Some((commit, physical)) = free else { return steady };
+    let room = commit.min(physical).saturating_sub(4 << 30);
+    let additional = (room / (512 << 20)) as usize;
+    steady.saturating_add(additional).min(ceiling).max(steady)
+}
+
+fn warm_enough() -> bool {
+    startup_active() && super::blobs::UNCACHED_STARTED.load(Ordering::Relaxed) <= 8
+}
+
+fn try_warm_workers(steady: usize, ceiling: usize) {
+    static TRIED: std::sync::Once = std::sync::Once::new();
+    if TRIED.is_completed() || !warm_enough() || super::blobs::LOADED.load(Ordering::Relaxed) < 64 {
+        return;
+    }
+    TRIED.call_once(|| {
+        let target = warm_target(steady, ceiling, avail_memory_headroom());
+        let mut added = 0;
+        for i in steady..target {
+            if !warm_enough() {
+                break;
+            }
+            added += usize::from(spawn_worker(i, steady, true, None));
+        }
+        tracing::info!(steady, added, "Chaser warm startup workers");
+    });
+}
+
+#[test]
+fn warm_start_budget_obeys_both_limits() {
+    assert_eq!(warm_target(3, 8, None), 3);
+    assert_eq!(warm_target(3, 8, Some((4 << 30, 8 << 30))), 3);
+    assert_eq!(warm_target(3, 8, Some((8 << 30, 5 << 30))), 5);
+    assert_eq!(warm_target(3, 8, Some((8 << 30, 8 << 30))), 8);
+}
+
+fn spawn_worker(i: usize, steady: usize, extra: bool, burst: Option<usize>) -> bool {
+    // Count before spawning. A burst worker can exit immediately on a miss.
+    WORKERS.fetch_add(1, Ordering::Relaxed);
+    let spawned = super::worker_builder()
+        .name(format!("larp-pipelines-{i}"))
+        .spawn(move || {
+            crate::host::disable_thread_power_throttling();
+            // Its blobs wait for room in the writers' queue; a
+            // title thread's do not (`super::blobs::queue`).
+            super::blobs::waits_for_room();
+            let mut current_bulk = None;
+            sync_worker_priority(bulk_building(), &mut current_bulk);
+            loop {
+                if leaves(i, steady, startup_active()) || (extra && !warm_enough()) {
+                    QUEUE.lock().unwrap_or_else(|e| e.into_inner()).done(i);
+                    WORKERS.fetch_sub(1, Ordering::Relaxed);
+                    return;
+                }
+                let bulk = bulk_building();
+                sync_worker_priority(bulk, &mut current_bulk);
+                if !bulk {
+                    sync_driver_compiler_priority(false);
+                } else {
+                    wait_for_commit_headroom(i);
+                }
+                let asked = Instant::now();
+                let Some(p) = next(i, steady) else {
+                    WORKERS.fetch_sub(1, Ordering::Relaxed);
+                    return;
+                };
+                let began = Instant::now();
+                BUSY.fetch_add(1, Ordering::Relaxed);
+                p.make();
+                BUSY.fetch_sub(1, Ordering::Relaxed);
+                #[cfg(feature = "chaser")]
+                assist::worker_done(&p, began);
+                let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
+                WORKER_NS[0].fetch_add(ns(began - asked), Ordering::Relaxed);
+                WORKER_NS[1].fetch_add(ns(began.elapsed()), Ordering::Relaxed);
+                finished();
+                if let Some(ceiling) = burst {
+                    try_warm_workers(steady, ceiling);
+                }
+            }
+        });
+    if let Err(e) = spawned {
+        WORKERS.fetch_sub(1, Ordering::Relaxed);
+        tracing::warn!(error = %e, "host pipeline workers: one not started");
+        return false;
+    }
+    true
+}
+
 /// Starts the workers ([`worker_count`]) on first use.
 fn workers() -> bool {
     static RUNNING: OnceLock<bool> = OnceLock::new();
     *RUNNING.get_or_init(|| {
         let mut running = false;
         let (steady, while_held) = worker_count();
+        let burst = (steady == while_held && !lazy_pipelines()
+            && std::env::var("CHASER_WARM_BURST").as_deref() == Ok("1"))
+            .then(|| {
+                let logical = std::thread::available_parallelism().map_or(steady, usize::from);
+                hold_workers_for(logical, total_ram_gib()).min(8)
+            });
         for i in 0..while_held {
-            let spawned = super::worker_builder()
-                .name(format!("larp-pipelines-{i}"))
-                .spawn(move || {
-                    crate::host::disable_thread_power_throttling();
-                    // Its blobs wait for room in the writers' queue; a
-                    // title thread's do not (`super::blobs::queue`).
-                    super::blobs::waits_for_room();
-                    let mut current_bulk = None;
-                    sync_worker_priority(bulk_building(), &mut current_bulk);
-                    loop {
-                        if leaves(i, steady, startup_active()) {
-                            QUEUE.lock().unwrap_or_else(|e| e.into_inner()).done(i);
-                            WORKERS.fetch_sub(1, Ordering::Relaxed);
-                            return;
-                        }
-                        let bulk = bulk_building();
-                        sync_worker_priority(bulk, &mut current_bulk);
-                        if !bulk {
-                            sync_driver_compiler_priority(false);
-                        } else {
-                            wait_for_commit_headroom(i);
-                        }
-                        let asked = Instant::now();
-                        let Some(p) = next(i, steady) else {
-                            WORKERS.fetch_sub(1, Ordering::Relaxed);
-                            return;
-                        };
-                        let began = Instant::now();
-                        BUSY.fetch_add(1, Ordering::Relaxed);
-                        p.make();
-                        BUSY.fetch_sub(1, Ordering::Relaxed);
-                        #[cfg(feature = "chaser")]
-                        assist::worker_done(&p, began);
-                        let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
-                        WORKER_NS[0].fetch_add(ns(began - asked), Ordering::Relaxed);
-                        WORKER_NS[1].fetch_add(ns(began.elapsed()), Ordering::Relaxed);
-                        finished();
-                    }
-                });
-            if let Err(e) = spawned {
-                tracing::warn!(error = %e, "host pipeline workers: one not started");
-            } else {
-                WORKERS.fetch_add(1, Ordering::Relaxed);
-                running = true;
-            }
+            running |= spawn_worker(i, steady, false, burst);
         }
         running
     })

@@ -45,7 +45,7 @@ namespace Chaser
             "Vendor","DeviceId","VramMiB","Driver","MinFreeRam","MinFreeCommit","NvHeap","FsrRequested","FsrEvaluated",
             "P95Us","Over100","Over250","Longest40","GpuTrial","TrialSeen","Assist","AssistCode","CachePasses","CacheWorkerMs",
             "AssistResult","AssistDemand","AssistWorkerUs","VectorReverb","ReverbMode","Queries","QueryServed","PresentError",
-            "PeakWorkingSetMiB","DecodeCacheOff","TextureLevel","DecodeRepeat","LeanPreload" };
+            "PeakWorkingSetMiB","DecodeCacheOff","TextureLevel","DecodeRepeat","LeanPreload","WarmBurst" };
         public static readonly string[] Failures = { "", "gpuLost","outOfMemory","shaderFailure","wrongGpu","wrongScale","unclean","noWindow","noDlss","hostFailure","badGame","fsrFailure" };
         static int Num(Match m,int index) => int.Parse(m.Groups[index].Value,CultureInfo.InvariantCulture);
         public void Fail(string cause) { if (FirstFailure=="") FirstFailure=cause; }
@@ -386,7 +386,8 @@ namespace Chaser
                 assist?Assist.Result:0,assist?Assist.Demand:0,assist?Assist.WorkerUs:0,
                 reverb?1:0,reverb?reverbMode:0,queries?1:0,queries && queryServed?1:0,presentError,
                 peakWorkingSet,profile.Get("DecodeRam")=="0"?1:0,profile.Number("Texture"),profile.Get("DecodeRam")=="repeat"?1:0,
-                !profile.On("FullPrecompile")?0:profile.Get("LeanPreload")=="predictive"?4:profile.Get("LeanPreload")=="adaptive"?3:profile.Get("LeanPreload")=="recent"?2:profile.On("LeanPreload")?1:0};
+                !profile.On("FullPrecompile")?0:profile.Get("LeanPreload")=="predictive"?4:profile.Get("LeanPreload")=="adaptive"?3:profile.Get("LeanPreload")=="recent"?2:profile.On("LeanPreload")?1:0,
+                profile.On("FullPrecompile") && profile.Get("Workers")=="warm"?1:0};
             var b=new Bag();
             for(int i=0;i<Fields.Length;i++) b[Fields[i]]=values[i].ToString(CultureInfo.InvariantCulture);
             return b;
@@ -394,7 +395,7 @@ namespace Chaser
         public static bool Confirmed(Bag row) =>
             row.On("Clean") && !row.On("FgRequested") && !row.On("FsrRequested") && !row.On("Unverified") && !row.On("Fallback") &&
             !row.On("ModeUnknown") && !row.On("Incomplete") && !row.On("Assist") && row.Number("GpuTrial")==0 &&
-            !row.On("VectorReverb") && !row.On("Queries") && !row.On("DecodeCacheOff") && !row.On("DecodeRepeat") && row.Number("LeanPreload")==0;
+            !row.On("VectorReverb") && !row.On("Queries") && !row.On("DecodeCacheOff") && !row.On("DecodeRepeat") && row.Number("LeanPreload")==0 && !row.On("WarmBurst");
         public static Bag Numeric(Bag source)
         {
             var b=new Bag();

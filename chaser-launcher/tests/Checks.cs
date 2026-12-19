@@ -351,6 +351,12 @@ namespace Chaser
             VerifyExperiments(g,igpu);
             s.Saved["FullPrecompile"]="1";
             var full=Runtime.Plan(s,g,new Session(),true).EnvironmentVariables;
+            s.Saved["Workers"]="warm";
+            var burst=Runtime.Plan(s,g,new Session(),true).EnvironmentVariables;
+            Check(burst["CHASER_WARM_BURST"]=="1" && burst["LARP_PIPELINE_WORKERS"]=="3" &&
+                full["CHASER_WARM_BURST"]==null && Runtime.Plan(s,g,null,false).EnvironmentVariables["CHASER_WARM_BURST"]==null &&
+                !Session.Confirmed(new Bag{["Clean"]="1",["WarmBurst"]="1"}),"warm burst, preflight and recovery");
+            s.Saved["Workers"]="3";
             Check(full["LARP_PRELOAD_NO_DEPTH"]=="drawn" &&
                 Runtime.Plan(s,g,null,false).EnvironmentVariables["LARP_PRELOAD_NO_DEPTH"]==null &&
                 !Session.Confirmed(new Bag{["Clean"]="1",["LeanPreload"]="1"}),"selective retention, probe and recovery");

@@ -216,6 +216,7 @@ pub(crate) fn prepare_host() {
 }
 
 /// Host pipelines made, and created from their blobs, since the start.
+pub(crate) static UNCACHED_STARTED: AtomicU64 = AtomicU64::new(0);
 pub(crate) static MADE: AtomicU64 = AtomicU64::new(0);
 pub(crate) static LOADED: AtomicU64 = AtomicU64::new(0);
 
@@ -694,6 +695,7 @@ pub(crate) fn pipeline(
             ("its blob damaged".to_owned(), true)
         }
     };
+    UNCACHED_STARTED.fetch_add(1, Relaxed);
     let created = Instant::now();
     let pso = {
         let _call = call("make", name);

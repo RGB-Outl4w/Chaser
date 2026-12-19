@@ -70,6 +70,10 @@ namespace Chaser
             foreach (var o in Profiles.Options)
                 if (o.Variable!=null && o.Reason(b)=="" && (b[o.Key]!="auto" || o.Key=="Prompts"))
                     e[o.Variable]=b[o.Key];
+            if(b.Get("Workers")=="warm"){
+                e["LARP_PIPELINE_WORKERS"]="3";
+                if(execute && b.On("FullPrecompile"))e["CHASER_WARM_BURST"]="1";
+            }
             if(b["Upscaler"]!="off")e["LARP_UPSCALER_SCALE"]=Profiles.Ratio(b["Scale"]);
             if(execute && b["DecodeRam"]=="repeat")e["CHASER_ZLIB_REPEAT"]="1";
             if(execute && b["DecodeRam"]=="0")e["LARP_INFLATE_CACHE_MB"]="0";

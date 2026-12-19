@@ -49,7 +49,7 @@ namespace Chaser
             new Option("image","Vignette","auto|1|0","LARP_VIGNETTE"),
             new Option("image","Haze","auto|1|0","LARP_HEAT_HAZE"),
             new Option("latency","Reflex","on|off|boost","LARP_REFLEX"),
-            new Option("tuning","Workers","3|1|2|4","LARP_PIPELINE_WORKERS"),
+            new Option("tuning","Workers","3|1|2|4|warm","LARP_PIPELINE_WORKERS"),
             new Option("tuning","Stream","auto|2048|2560|3072|3584|3977"),
             new Option("tuning","Card","auto|4096|5120|6144|6656|7168|8192"),
             new Option("tuning","Cache","8|2|4|6","LARP_DSTORAGE_CACHE_GB"),

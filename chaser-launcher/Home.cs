@@ -24,7 +24,7 @@ namespace Chaser
             if ((key=="Stream" || key=="Card") && value!="auto")return value+" MiB";
             if ((key=="White" || key=="Nits") && value!="auto")return value+" "+T("nits");
             if (key=="Cap")return value+" FPS";
-            if (key=="Workers" || key=="Sensitivity" || key=="AimSensitivity" || (key=="Sharpen" && value!="auto") || key=="Model")return value;
+            if ((key=="Workers" && value!="warm") || key=="Sensitivity" || key=="AimSensitivity" || (key=="Sharpen" && value!="auto") || key=="Model")return value;
             if (key=="SprintMode")return T("sprint."+value);
             string tag="value."+value;
             return T(tag)==tag?value:T(tag);
