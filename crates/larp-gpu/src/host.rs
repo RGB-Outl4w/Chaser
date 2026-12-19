@@ -10728,10 +10728,7 @@ impl Host {
             static SUBMIT_RANGES: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
         }
         let mut lists = SUBMIT_LISTS.take();
-        lists.clear();
-        if lists.capacity() < 2 * runs.len() {
-            lists.reserve(2 * runs.len() - lists.capacity());
-        }
+        prepare_submission_lists(&mut lists, runs.len());
         // Where each run's lists start in `lists`.
         #[cfg(feature = "diagnostics")]
         let mut firsts = (!late && timing()).then(|| Vec::with_capacity(runs.len()));
@@ -11784,9 +11781,30 @@ impl Host {
     }
 }
 
+// Vec::reserve is relative to length, including after clearing a reused vector.
+fn prepare_submission_lists<T>(lists: &mut Vec<T>, runs: usize) {
+    lists.clear();
+    lists.reserve(2 * runs);
+}
+
+#[test]
+fn submission_scratch_covers_growth_and_reuses_allocation() {
+    let mut lists = vec![0usize; 8];
+    prepare_submission_lists(&mut lists, 6);
+    assert!(lists.is_empty() && lists.capacity() >= 12);
+    let allocation = lists.as_ptr();
+    lists.extend(0..12);
+    assert_eq!(lists.as_ptr(), allocation);
+    prepare_submission_lists(&mut lists, 2);
+    assert!(lists.is_empty());
+    assert_eq!(lists.as_ptr(), allocation);
+}
+
 impl Drop for HostList {
     fn drop(&mut self) {
         self.finish_pending_close();
+        #[cfg(feature = "diagnostics")]
+        crate::texlevels::reset(std::ptr::from_ref(self) as usize);
         #[cfg(feature = "chaser")]
         if crate::heaps::trial::probe() && self.card_constants.get_mut().unwrap_or_else(|e| e.into_inner()).is_some() {
             crate::heaps::trial::ATTACHED.fetch_sub(1, Ordering::Relaxed);
