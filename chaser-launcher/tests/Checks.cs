@@ -356,6 +356,13 @@ namespace Chaser
             VerifyExperiments(g,igpu);
             s.Saved["FullPrecompile"]="1";
             var full=Runtime.Plan(s,g,new Session(),true).EnvironmentVariables;
+            s.Saved["CatchUp"]="1";
+            var catchUp=Runtime.Plan(s,g,new Session(),true).EnvironmentVariables;
+            Check(full["LARP_FRAME_CATCH_UP"]==null && catchUp["LARP_FRAME_CATCH_UP"]=="1" &&
+                catchUp["LARP_FRAME_RATE"]==full["LARP_FRAME_RATE"] && catchUp["CHASER_SPLIT_LIGHTING"]==null &&
+                Runtime.Plan(s,g,null,false).EnvironmentVariables["LARP_FRAME_CATCH_UP"]==null &&
+                !Session.Confirmed(new Bag{["Clean"]="1",["CatchUp"]="1"}),"catch-up isolation and cap");
+            s.Saved["CatchUp"]="0";
             s.Saved["SplitLighting"]="1";
             Check(full["CHASER_SPLIT_LIGHTING"]==null &&
                 Runtime.Plan(s,g,new Session(),true).EnvironmentVariables["CHASER_SPLIT_LIGHTING"]=="1" &&

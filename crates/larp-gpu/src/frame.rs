@@ -185,14 +185,29 @@ struct Plan {
     planned: Duration,
 }
 
-fn plan(elapsed: Duration, interval: Duration, first: u64, last: u64, limit: Duration) -> Option<Plan> {
+fn parse_catch_up(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.trim() == "1")
+}
+
+fn catch_up() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        let enabled = parse_catch_up(std::env::var("LARP_FRAME_CATCH_UP").ok().as_deref());
+        if enabled {
+            tracing::info!("frame pacing: LARP_FRAME_CATCH_UP=1, short waits can take the latest missed tick");
+        }
+        enabled
+    })
+}
+
+fn plan(elapsed: Duration, interval: Duration, first: u64, last: u64, limit: Duration, catch_up: bool) -> Option<Plan> {
     let period = interval.as_nanos().max(1);
     let poll = limit < interval;
     let after = last.checked_add(1)?;
     let next = first.checked_add(u64::try_from(elapsed.as_nanos() / period).ok()?)?.checked_add(1)?.max(after);
     let at = u128::from(next - first).checked_mul(period)?;
     let remaining = at.saturating_sub(elapsed.as_nanos());
-    let (tick, hr, planned) = if limit.as_nanos() >= remaining && next > after {
+    let (tick, hr, planned) = if next > after && (catch_up || limit.as_nanos() >= remaining) {
         (next - 1, S_OK, Duration::ZERO)
     } else if remaining > limit.as_nanos() {
         (next, TIMEOUT, limit)
@@ -227,7 +242,7 @@ pub(crate) extern "system" fn wait(
         (c.start, now.saturating_duration_since(c.start), c.interval, c.first, last(kind).load(Ordering::Relaxed))
     };
     let limit = Duration::from_millis(u64::from(timeout_ms));
-    let Plan { tick, poll, mut hr, target, planned } = plan(elapsed, interval, first, previous, limit)
+    let Plan { tick, poll, mut hr, target, planned } = plan(elapsed, interval, first, previous, limit, catch_up())
         .unwrap_or(Plan { tick: previous, poll: limit < interval, hr: TIMEOUT, target: elapsed, planned: Duration::ZERO });
     let _timed = crate::framewaits::call(if poll {
         crate::framewaits::Call::EventPoll
@@ -323,6 +338,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn short_wait_only_catches_a_missed_tick_once_when_enabled() {
+        let ms = Duration::from_millis;
+        let poll = |last, enabled| plan(ms(37), ms(10), 0, last, ms(1), enabled).unwrap();
+        assert_eq!(poll(1, false).hr, TIMEOUT);
+        let caught = poll(1, true);
+        assert_eq!((caught.hr, caught.tick, caught.planned), (S_OK, 3, Duration::ZERO));
+        assert_eq!(poll(caught.tick, true).hr, TIMEOUT);
+        assert!(parse_catch_up(Some("1")));
+        assert!(!parse_catch_up(None) && !parse_catch_up(Some("0")));
+    }
+
+    #[test]
     fn deadlines_survive_preemption_and_coarse_overshoot() {
         let epoch = Instant::now();
         let us = Duration::from_micros;
@@ -331,7 +358,7 @@ mod tests {
             (16000, 10000, 0, S_OK), (3000, 1000, 2000, TIMEOUT), (3000, 9000, 0, TIMEOUT),
             (8000, 0, 8000, S_OK),
         ] {
-            let p = plan(us(8000), us(16000), 0, 0, us(limit)).unwrap();
+            let p = plan(us(8000), us(16000), 0, 0, us(limit), false).unwrap();
             assert_eq!(p.hr, hr);
             let now = std::cell::Cell::new(epoch + us(8000 + delay));
             let (actual, late) = wait_until(epoch + p.target, || {
@@ -351,7 +378,7 @@ mod tests {
     fn polls_catch_up_and_tokens() {
         let ms = Duration::from_millis;
         let check = |t, last, limit| {
-            let p = plan(ms(t), ms(10), 0, last, ms(limit)).unwrap();
+            let p = plan(ms(t), ms(10), 0, last, ms(limit), false).unwrap();
             (p.tick, p.hr, p.poll, p.planned)
         };
         assert_eq!(check(19, 0, 0), (2, TIMEOUT, true, ms(0)));
@@ -363,8 +390,8 @@ mod tests {
         assert!(!issues_token(ORIGIN, TIMEOUT, 0));
         assert!(issues_token(ORIGIN, TIMEOUT, TOKEN_ON_TIMEOUT));
         assert!(!issues_token(1, S_OK, TOKEN_ON_TIMEOUT));
-        assert!(plan(ms(1), ms(1), u64::MAX, 0, ms(1)).is_none());
-        assert!(plan(ms(1), ms(1), 0, u64::MAX, ms(1)).is_none());
+        assert!(plan(ms(1), ms(1), u64::MAX, 0, ms(1), false).is_none());
+        assert!(plan(ms(1), ms(1), 0, u64::MAX, ms(1), false).is_none());
     }
 
     #[test]
@@ -372,7 +399,7 @@ mod tests {
         for hz in [30, 40, 60, 120, 240] {
             let interval = Duration::from_micros((1_000_000 + hz / 2) / hz);
             for i in 0..500 {
-                let p = plan(interval * i + Duration::from_micros(300), interval, 12, 12 + u64::from(i), interval).unwrap();
+                let p = plan(interval * i + Duration::from_micros(300), interval, 12, 12 + u64::from(i), interval, false).unwrap();
                 assert_eq!((p.hr, p.target, p.tick), (S_OK, interval * (i + 1), 13 + u64::from(i)));
             }
         }
