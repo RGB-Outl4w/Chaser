@@ -75,6 +75,7 @@ namespace Chaser
                 if(execute && b.On("FullPrecompile"))e["CHASER_WARM_BURST"]="1";
             }
             if(b["Upscaler"]!="off")e["LARP_UPSCALER_SCALE"]=Profiles.Ratio(b["Scale"]);
+            if(execute && b.On("SplitLighting"))e["CHASER_SPLIT_LIGHTING"]="1";
             if(execute && b["DecodeRam"]=="repeat")e["CHASER_ZLIB_REPEAT"]="1";
             if(execute && b["DecodeRam"]=="0")e["LARP_INFLATE_CACHE_MB"]="0";
             if(execute && b["Upscaler"]=="fsr")

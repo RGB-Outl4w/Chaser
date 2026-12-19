@@ -61,6 +61,7 @@ namespace Chaser
             new Option("lab","FullPrecompile","0|1"),
             new Option("lab","DecodeRam","auto|repeat|0"),
             new Option("lab","LeanPreload","0|1|recent|adaptive|predictive"),
+            new Option("lab","SplitLighting","0|1"),
             new Option("lab","Queries","0|1","CHASER_QUERY_POOL"),
             new Option("lab","VectorReverb","0|1"),
             new Option("input","Layout","Hybrid|Standard|Rdr2|Stock"),

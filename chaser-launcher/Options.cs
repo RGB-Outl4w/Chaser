@@ -208,6 +208,7 @@ namespace Chaser
                 text+="\n"+Metric("GpuTrial",Experiments.Modes[trial])+" · "+T(row.On("TrialSeen")?"trialSeen":"trialMissing");
             if(trial==4 && row.Number("CachePasses")>0)
                 text+="\n"+T("cachePassTime",Num(row,"CachePasses"),Num(row,"CacheWorkerMs"));
+            if(row.On("SplitLighting"))text+="\n"+T("option.SplitLighting");
             if(row.On("Queries"))
                 text+="\n"+T("option.Queries")+" · "+T(row.On("QueryServed")?"queryServed":"trialMissing");
             if(row.On("VectorReverb"))

@@ -356,6 +356,12 @@ namespace Chaser
             VerifyExperiments(g,igpu);
             s.Saved["FullPrecompile"]="1";
             var full=Runtime.Plan(s,g,new Session(),true).EnvironmentVariables;
+            s.Saved["SplitLighting"]="1";
+            Check(full["CHASER_SPLIT_LIGHTING"]==null &&
+                Runtime.Plan(s,g,new Session(),true).EnvironmentVariables["CHASER_SPLIT_LIGHTING"]=="1" &&
+                Runtime.Plan(s,g,null,false).EnvironmentVariables["CHASER_SPLIT_LIGHTING"]==null &&
+                !Session.Confirmed(new Bag{["Clean"]="1",["SplitLighting"]="1"}),"lighting opt-in, preflight and recovery");
+            s.Saved["SplitLighting"]="0";
             s.Saved["Workers"]="warm";
             var burst=Runtime.Plan(s,g,new Session(),true).EnvironmentVariables;
             Check(burst["CHASER_WARM_BURST"]=="1" && burst["LARP_PIPELINE_WORKERS"]=="3" &&
