@@ -1725,6 +1725,7 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
         // SAFETY: a plain query.
         if let Err(e) = unsafe { host.device.GetDeviceRemovedReason() } {
             removed = true;
+            host.report_removal(&[]);
             text.push_str(&format!("; device removed: {e}"));
             log_removal_context();
         }
@@ -9709,11 +9710,11 @@ impl Host {
                     // first unfinished flight names it, [`wait_card`].)
                     say_flights(&flights, "landing at the removal", 3, true);
                     let runs: Vec<&HostList> = flights.iter().flat_map(|f| f.order.iter().map(|&i| f.lists[i].host())).collect();
+                    self.report_removal(&runs);
                     fail(format_args!(
-                        "host GPU device removed after {} submissions sent ahead of {} lists{}{}",
+                        "host GPU device removed after {} submissions sent ahead of {} lists{}",
                         flights.len(),
                         runs.len(),
-                        self.removal_data(&runs),
                         last_notes(&runs)
                     ));
                 }
@@ -11437,10 +11438,10 @@ impl Host {
                 let pipelines = run.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 tracing::error!("the submission at the removal, list {n} of {}: pipelines {pipelines:?}", runs.len());
             }
+            self.report_removal(runs);
             fail(format_args!(
-                "host GPU device removed after a submission of {} lists{}{}",
+                "host GPU device removed after a submission of {} lists{}",
                 runs.len(),
-                self.removal_data(runs),
                 last_notes(runs)
             ));
         }
@@ -11506,6 +11507,18 @@ impl Host {
         bury(this_submission);
         working(was_working);
         None
+    }
+
+    // A fatal caller can end the process. Finish logging inside the once
+    // guard so a concurrent fence or present failure cannot cut it short.
+    fn report_removal(&self, runs: &[&HostList]) {
+        static REPORT: std::sync::Once = std::sync::Once::new();
+        REPORT.call_once_force(|_| {
+            let data = self.removal_data(runs);
+            if !data.is_empty() {
+                tracing::error!("host GPU removal details{data}");
+            }
+        });
     }
 
     /// With `LARP_D3D12_DRED`: the faulting address and the allocations
@@ -11588,7 +11601,7 @@ impl Host {
                     let run = runs.iter().find(|r| Some(r.list.as_raw()) == list);
                     // The k-th marker command is the k-th note.
                     let markers: Vec<(u32, String)> = run.map_or_else(Vec::new, |r| {
-                        let notes = r.notes.lock().unwrap_or_else(|e| e.into_inner());
+                        let Ok(notes) = r.notes.try_lock() else { return Vec::new() };
                         history
                             .iter()
                             .enumerate()
@@ -11602,8 +11615,7 @@ impl Host {
                     });
                     if done > 0 {
                         text.push_str(&in_flight(history, &markers, done as usize));
-                    } else if let Some(r) = run {
-                        let pipelines = r.pipelines.lock().unwrap_or_else(|e| e.into_inner());
+                    } else if let Some(r) = run && let Ok(pipelines) = r.pipelines.try_lock() {
                         text.push_str(&format!(", its pipelines {pipelines:?}"));
                     }
                 }
@@ -15983,6 +15995,7 @@ pub(crate) fn presented(result: windows::core::HRESULT) {
             && let Some(host) = host()
             && let Err(reason) = unsafe { host.device.GetDeviceRemovedReason() }
         {
+            host.report_removal(&[]);
             tracing::error!(
                 "host GPU device removed at Present; device removed: {:#010x}",
                 reason.code().0 as u32
