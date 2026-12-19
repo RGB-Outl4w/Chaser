@@ -603,7 +603,7 @@ pub fn related_pipelines(waits: &str) -> Vec<String> {
     let shaders = super::created::containers();
     let names: HashMap<_, _> = shaders
         .iter()
-        .filter_map(|(hash, bytes)| Some((hash.as_str(), entry_name(bytes)?)))
+        .filter_map(|(hash, saved)| Some((hash.as_str(), entry_name(saved.bytes())?)))
         .collect();
     let mut rows = Vec::new();
     for p in super::created::list() {
@@ -1494,9 +1494,9 @@ fn prefetch_quad(base: &Arc<Pending>) {
 /// Share one snapshot with the list reader. A title creation can win the
 /// race with listed() and put a pipeline on the workers' queue first.
 /// Mark it *before* either path can warm and discard a previously used PSO.
-fn prior_draws() -> &'static HashSet<String> {
+fn prior_draws(catalog: Option<&[super::created::Listed]>) -> &'static HashSet<String> {
     static DRAWN: OnceLock<HashSet<String>> = OnceLock::new();
-    DRAWN.get_or_init(super::created::drawn)
+    DRAWN.get_or_init(|| super::created::drawn(catalog))
 }
 
 fn preload_on_creation(lazy: bool, compute: bool, tier: u8) -> bool {
@@ -1514,7 +1514,7 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
         if lazy {
             HOLD.store(true, Ordering::Relaxed);
             LISTED_QUEUED.store(true, Ordering::Relaxed);
-            tracing::info!(drawn = prior_draws().len(), "pipelines: selective startup for lazy compilation");
+            tracing::info!(drawn = prior_draws(None).len(), "pipelines: selective startup for lazy compilation");
             progress();
         } else {
             listed();
@@ -1522,7 +1522,7 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     });
     CREATED[usize::from(p.computes())].fetch_add(1, Ordering::Relaxed);
     let p = shared(p);
-    if !p.computes() && prior_draws().contains(p.key()) {
+    if !p.computes() && prior_draws(None).contains(p.key()) {
         p.mark_preload_drawn();
     }
     if preload_on_creation(lazy, p.computes(), p.preload_tier()) {
@@ -1569,9 +1569,9 @@ fn listed() {
         // disk are passed over undescribed (`Pending::make`).
         super::manifest::load();
         let list = super::created::list();
-        let containers = super::created::containers();
+        let mut containers = super::created::containers();
         let with_variant = super::created::quads();
-        let drawn_keys = prior_draws();
+        let drawn_keys = prior_draws(Some(&list));
         let target_sets: HashSet<String> = list
             .iter()
             .filter(|listed| with_variant.contains(&listed.key()))
@@ -1582,7 +1582,7 @@ fn listed() {
             let shaders: Option<Vec<Arc<Shader>>> = listed
                 .shaders
                 .iter()
-                .map(|(stage, hash)| containers.get(hash).map(|container| super::shader(stage, container)))
+                .map(|(stage, hash)| containers.get_mut(hash).map(|saved| saved.resolve(stage)))
                 .collect();
             let Some(shaders) = shaders else {
                 without_shader += 1;

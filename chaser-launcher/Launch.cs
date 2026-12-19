@@ -97,7 +97,8 @@ namespace Chaser
             {
                 if(game.HasExited)return;
                 game.Refresh();hw.Memory();
-                metrics.Sample((int)(game.PrivateMemorySize64/Space.MiB),hw.AvailableRam,hw.Commit);
+                metrics.Sample((int)(game.PrivateMemorySize64/Space.MiB),hw.AvailableRam,hw.Commit,
+                    game.PeakWorkingSet64/Space.MiB);
                 if(!minimized && metrics.LastFrame>0 && store.Global.Get("Minimize","1")=="1")
                 {
                     minimized=true;WindowState=WindowState.Minimized;

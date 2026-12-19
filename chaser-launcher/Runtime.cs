@@ -71,6 +71,8 @@ namespace Chaser
                 if (o.Variable!=null && o.Reason(b)=="" && (b[o.Key]!="auto" || o.Key=="Prompts"))
                     e[o.Variable]=b[o.Key];
             if(b["Upscaler"]!="off")e["LARP_UPSCALER_SCALE"]=Profiles.Ratio(b["Scale"]);
+            if(execute && b["DecodeRam"]=="repeat")e["CHASER_ZLIB_REPEAT"]="1";
+            if(execute && b["DecodeRam"]=="0")e["LARP_INFLATE_CACHE_MB"]="0";
             if(execute && b["Upscaler"]=="fsr")
             {
                 if(!Generation.Amd.Verified(store.User))throw new InvalidDataException("fsrMissing");
@@ -109,6 +111,11 @@ namespace Chaser
             e["LARP_FRAME_WARP"]="off";
             if (b.On("Panel")) e["LARP_OVERLAY_THEME"]="chaser";
             e["LARP_LAZY_PIPELINES"]=execute && b.On("FullPrecompile") ? "0" : "1";
+            string retention=b.Get("LeanPreload");
+            if(execute && b.On("FullPrecompile") && (retention=="1" || retention=="recent" || retention=="adaptive" || retention=="predictive")){
+                e["LARP_PRELOAD_NO_DEPTH"]="drawn";
+                if(retention!="1")e["CHASER_RECENT_PRELOAD"]=retention=="recent"?"1":retention;
+            }
             e["LARP_WAIT_PIPELINES"]="1";
             e["LARP_QUAD_VARIANT_WAIT"]="1";
             e["LARP_HITCH_MS"]="45";

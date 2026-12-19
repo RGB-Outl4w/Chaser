@@ -8,7 +8,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 
 use larp_shader::emit::{ROOT_CBV_SPACE, SAMPLER_SPACE, USER_DATA_SPACE};
 use windows::Win32::Graphics::Direct3D::ID3DBlob;
@@ -35,7 +35,31 @@ pub(crate) struct GraphicsState {
     pub(crate) targets: D3D12_RT_FORMAT_ARRAY,
     depth_format: DXGI_FORMAT,
     samples: DXGI_SAMPLE_DESC,
-    described: OnceLock<String>,
+    described: OnceLock<Arc<String>>,
+}
+
+// Many shader permutations have identical graphics state. Bound the lookup
+// table independently of pipeline count. Weak<String> lets the last owner
+// free the text immediately, even if the slot is never used again.
+fn share_description(text: String) -> Arc<String> {
+    static SLOTS: [Mutex<Weak<String>>; 16384] = [const { Mutex::new(Weak::new()) }; 16384];
+    let hash = blake3::hash(text.as_bytes());
+    let [a, b, ..] = *hash.as_bytes();
+    let index = usize::from(u16::from_le_bytes([a, b])) % SLOTS.len();
+    let mut slot = SLOTS[index].lock().unwrap_or_else(|e| e.into_inner());
+    reuse_description(&mut slot, text)
+}
+
+fn reuse_description(slot: &mut Weak<String>, text: String) -> Arc<String> {
+    // The full bytes participate in disk keys. A collision may only cost a miss.
+    if let Some(existing) = slot.upgrade()
+        && *existing == text
+    {
+        return existing;
+    }
+    let shared = Arc::new(text);
+    *slot = Arc::downgrade(&shared);
+    shared
 }
 
 impl Default for GraphicsState {
@@ -286,12 +310,12 @@ impl GraphicsState {
     /// its blob on disk and of the key a title pipeline has across runs.
     /// Cached across calls for the current state.
     pub(crate) fn describe(&self) -> &str {
-        self.described.get_or_init(|| self.format_description())
+        self.described.get_or_init(|| share_description(self.format_description()))
     }
 
     fn format_description(&self) -> String {
         use std::fmt::Write as _;
-        let mut out = String::with_capacity(512);
+        let mut out = String::with_capacity(4096);
         let bounds = if self.depth_bounds { " depth-bounds" } else { "" };
         let _ = write!(
             out,
@@ -2179,6 +2203,19 @@ mod tests {
         };
         let subobject = InputLayoutSubobject { kind: 12, _pad: 0, layout };
         unsafe { g.read(12, std::ptr::from_ref(&subobject).cast()) }
+    }
+
+    #[test]
+    fn description_reuse_checks_bytes_and_does_not_pin_text() {
+        let mut slot = Weak::new();
+        let first = reuse_description(&mut slot, "state".into());
+        let second = reuse_description(&mut slot, "state".into());
+        assert!(Arc::ptr_eq(&first, &second));
+        let other = reuse_description(&mut slot, "state quad mask".into());
+        assert_eq!(other.as_str(), "state quad mask");
+        assert_eq!(first.as_str(), "state");
+        drop(other);
+        assert!(slot.upgrade().is_none());
     }
 
     #[test]

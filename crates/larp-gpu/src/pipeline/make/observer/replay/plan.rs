@@ -180,7 +180,7 @@ pub fn observer_plan(dir: std::path::PathBuf, pairs: bool) -> std::io::Result<Ve
     let shaders = created::containers();
     let names: HashMap<_, _> = shaders
         .iter()
-        .filter_map(|(id, bytes)| Some((id.as_str(), entry_name(bytes)?)))
+        .filter_map(|(id, saved)| Some((id.as_str(), entry_name(saved.bytes())?)))
         .collect();
     let mut scan = Scan {
         warmed,

@@ -52,6 +52,30 @@ const HOST_PROTECTION: u32 = 0x1ff;
 const GRAPHICS: u64 = 3;
 /// XMem flag bit of 32-bit graphics memory.
 const ADDRESS_32BIT: u64 = 4;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GuestMemory {
+    Normal,
+    Observe,
+    Mapped,
+}
+
+fn guest_memory() -> GuestMemory {
+    static MODE: std::sync::OnceLock<GuestMemory> = std::sync::OnceLock::new();
+    if !cfg!(feature = "chaser") {
+        return GuestMemory::Normal;
+    }
+    *MODE.get_or_init(|| match std::env::var("CHASER_GUEST_MEMORY").as_deref() {
+        Ok("observe") => GuestMemory::Observe,
+        Ok("mapped") => GuestMemory::Mapped,
+        _ => GuestMemory::Normal,
+    })
+}
+
+fn defer_section(mode: GuestMemory, pool: bool, size: usize) -> bool {
+    !pool && mode == GuestMemory::Mapped && size >= 64 * MIB
+}
+
 /// The host's write watching (not in windows-sys' memory module).
 const MEM_WRITE_WATCH: u32 = 0x20_0000;
 /// With `MEM_RELEASE`: joins placeholders that lie side by side (not in
@@ -161,6 +185,9 @@ pub extern "system" fn XMemVirtualAlloc(
         );
     }
     if !at.is_null() {
+        if size >= 8 * MIB && guest_memory() != GuestMemory::Normal {
+            tracing::info!(addr = at as usize, size, asked_kind, asked_protect, flags, on_demand, "guest memory range");
+        }
         larp_gpu::regions::reserved(at as usize, size, asked_kind, flags, asked_protect, !base.is_null());
     }
     if on_demand && !at.is_null() {
@@ -672,9 +699,17 @@ pub extern "system" fn XMemAllocatePhysicalPages(
         }
     };
     let pool = n == ALIAS_POOL_PAGES.load(std::sync::atomic::Ordering::Relaxed);
-    let mut handle = if pool { make(SEC_RESERVE) } else { make(SEC_COMMIT) };
-    let whole = !pool && !handle.is_null();
-    if !whole && !pool {
+    // Lab trial: reuse the low-commit fallback for large ordinary sections.
+    // The alias pool retains its separate fault-driven commitment path.
+    let mode = guest_memory();
+    let deferred = defer_section(mode, pool, size);
+    let mut handle = if pool || deferred { make(SEC_RESERVE) } else { std::ptr::null_mut() };
+    let try_whole = !pool && handle.is_null();
+    if try_whole {
+        handle = make(SEC_COMMIT);
+    }
+    let whole = try_whole && !handle.is_null();
+    if try_whole && !whole {
         let error = std::io::Error::last_os_error();
         tracing::warn!(
             n,
@@ -695,6 +730,9 @@ pub extern "system" fn XMemAllocatePhysicalPages(
         flags = format_args!("{flags:#x}"),
         "XMemAllocatePhysicalPages: allocated"
     );
+    if size >= 8 * MIB && mode != GuestMemory::Normal {
+        tracing::info!(size, pool, whole, "guest memory section");
+    }
     // Every page of a section committed whole is committed.
     let committed = (0..n.div_ceil(64)).map(|_| std::sync::atomic::AtomicU64::new(if whole { u64::MAX } else { 0 })).collect();
     let section = Arc::new(Section(handle, committed, size, Mutex::default(), pool));
@@ -1507,6 +1545,39 @@ pub(crate) fn module() -> HleModule {
 mod placeholder_tests {
     use super::*;
 
+    #[test]
+    fn deferred_page_survives_remapping_without_committing_its_neighbor() {
+        use windows_sys::Win32::System::Memory::VirtualQuery;
+
+        // SAFETY: the test owns this unnamed section and all its views.
+        let handle = unsafe {
+            CreateFileMappingW(INVALID_HANDLE_VALUE, std::ptr::null(), PAGE_READWRITE | SEC_RESERVE, 0, (2 * PAGE) as u32, std::ptr::null())
+        };
+        assert!(!handle.is_null());
+        let bits = Box::new([std::sync::atomic::AtomicU64::new(0)]);
+        let section = Arc::new(Section(handle, bits, 2 * PAGE, Mutex::default(), false));
+        let slice = Slice { section, index: 1 };
+        for expected in [0u8, 73] {
+            // SAFETY: a full view of our two-page section, released below.
+            let view = unsafe {
+                MapViewOfFile3(handle, GetCurrentProcess(), std::ptr::null(), 0, 2 * PAGE, 0, PAGE_READWRITE, std::ptr::null_mut(), 0)
+            };
+            assert!(!view.Value.is_null());
+            let second = view.Value as usize + PAGE;
+            assert!(commit(second, PAGE, &slice));
+            let mut first = MEMORY_BASIC_INFORMATION::default();
+            // SAFETY: the first page is queried only. The second page has
+            // been committed read-write and no other thread shares it.
+            unsafe {
+                assert_ne!(VirtualQuery(view.Value, &mut first, size_of::<MEMORY_BASIC_INFORMATION>()), 0);
+                assert_eq!(first.State, MEM_RESERVE);
+                assert_eq!((second as *const u8).read(), expected);
+                (second as *mut u8).write(73);
+                assert_ne!(UnmapViewOfFile2(GetCurrentProcess(), view, 0), 0);
+            }
+        }
+    }
+
     /// A reservation of `PAGES` placeholder pages cut at `cuts` (pages from
     /// its start), with the placeholders `known` (start and length in
     /// pages) believed, and a view mapped in place of the placeholder that
@@ -1649,6 +1720,15 @@ mod placeholder_tests {
 #[cfg(test)]
 mod clear_tests {
     use super::*;
+
+    #[test]
+    fn only_large_ordinary_sections_opt_into_mapping_time_commit() {
+        for mode in [GuestMemory::Normal, GuestMemory::Observe, GuestMemory::Mapped] {
+            assert!(!defer_section(mode, true, 64 * MIB));
+            assert!(!defer_section(mode, false, 64 * MIB - PAGE));
+            assert_eq!(defer_section(mode, false, 64 * MIB), mode == GuestMemory::Mapped);
+        }
+    }
 
     #[test]
     fn empty_clears_exclude_adjacent_views_but_never_skip_an_intersection() {

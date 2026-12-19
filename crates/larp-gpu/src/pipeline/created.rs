@@ -457,63 +457,91 @@ pub(crate) fn save() -> Option<std::io::Result<(usize, usize)>> {
     Some(Ok((count, disk.keys.len())))
 }
 
-/// The stored containers of a file's bytes by their hash as logged, and
-/// the length up to the last whole one. Parallelizes blake3 hashing across
-/// up to 8 threads for large shader stores (`larpcity/larp#4038`).
-fn parse_shaders(bytes: &[u8]) -> (HashMap<String, Vec<u8>>, u64) {
-    if !bytes.starts_with(SHADERS_TAG) {
-        return (HashMap::new(), 0);
-    }
-    let mut at = Reader(&bytes[SHADERS_TAG.len()..]);
-    let mut whole = SHADERS_TAG.len();
-    let mut slices: Vec<&[u8]> = Vec::new();
-    while let Some(container) = at.u32().and_then(|len| at.bytes(len as usize)) {
-        whole += 4 + container.len();
-        slices.push(container);
-    }
-    if slices.is_empty() {
-        return (HashMap::new(), whole as u64);
-    }
-    let max_threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
-    let threads = max_threads.min(slices.len() / 64).max(1);
-    let mut stored = HashMap::with_capacity(slices.len());
-    if threads <= 1 || bytes.len() < 256 * 1024 {
-        for container in slices {
-            stored.insert(blake3::hash(container).to_hex()[..16].to_owned(), container.to_vec());
-        }
-        return (stored, whole as u64);
-    }
-    let chunk_size = (slices.len() / (threads * 4)).clamp(16, 256);
-    let chunks: Vec<&[&[u8]]> = slices.chunks(chunk_size).collect();
-    let next_chunk = std::sync::atomic::AtomicUsize::new(0);
-    let results: Vec<Mutex<Option<Vec<String>>>> = (0..chunks.len()).map(|_| Mutex::new(None)).collect();
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| loop {
-                let idx = next_chunk.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(&chunk) = chunks.get(idx) else { break };
-                let mut hashes = Vec::with_capacity(chunk.len());
-                for &container in chunk {
-                    hashes.push(blake3::hash(container).to_hex()[..16].to_owned());
-                }
-                *results[idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(hashes);
-            });
-        }
-    });
-    for (chunk, slot) in chunks.into_iter().zip(results) {
-        let hashes = slot.into_inner().unwrap_or_else(|e| e.into_inner()).expect("all chunks hashed");
-        for (&container, hash) in chunk.iter().zip(hashes) {
-            stored.insert(hash, container.to_vec());
-        }
-    }
-    (stored, whole as u64)
+/// One payload per cache record. Promote it on first use, then reuse the
+/// shared shader for every pipeline naming that record. Offline name scans
+/// never populate the process shader table.
+pub(super) enum SavedShader {
+    Raw(blake3::Hash, Vec<u8>),
+    Shared(Arc<Shader>),
 }
 
-/// The container of every shader a listed creation names, by its hash as
-/// logged; empty with no cache folder or no file.
-pub(crate) fn containers() -> HashMap<String, Vec<u8>> {
+impl SavedShader {
+    pub(super) fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Raw(_, bytes) => bytes,
+            Self::Shared(shader) => &shader.container,
+        }
+    }
+
+    pub(super) fn resolve(&mut self, stage: &'static str) -> Arc<Shader> {
+        match self {
+            Self::Shared(shader) => shader.clone(),
+            Self::Raw(hash, bytes) => {
+                let shader = super::intern_shader(stage, *hash, std::mem::take(bytes).into());
+                *self = Self::Shared(shader.clone());
+                shader
+            }
+        }
+    }
+}
+
+/// Read into the final allocations instead of first loading a second copy
+/// of the whole file. A torn length must not trigger a multi-GiB allocation.
+fn parse_shaders(mut input: impl Read) -> io::Result<(HashMap<String, SavedShader>, u64)> {
+    let mut tag = [0; 8];
+    match input.read_exact(&mut tag) {
+        Ok(()) if &tag == SHADERS_TAG => {}
+        Err(e) if e.kind() != io::ErrorKind::UnexpectedEof => return Err(e),
+        _ => return Ok((HashMap::new(), 0)),
+    }
+    let mut whole = SHADERS_TAG.len() as u64;
+    let mut records = Vec::new();
+    loop {
+        let mut len = [0; 4];
+        match input.read_exact(&mut len) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => break,
+            Err(e) => return Err(e),
+        }
+        let len = u32::from_le_bytes(len) as usize;
+        let mut bytes = Vec::with_capacity(len.min(IO_BUFFER));
+        if input.by_ref().take(len as u64).read_to_end(&mut bytes)? != len {
+            break;
+        }
+        records.push((None, bytes));
+        whole += 4 + len as u64;
+    }
+
+    // Hash disjoint batches in parallel, then publish in file order. Even
+    // for duplicate short keys the last complete record still wins.
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8).min(records.len() / 64);
+    let hash_batch = |batch: &mut [(Option<blake3::Hash>, Vec<u8>)]| {
+        for (hash, bytes) in batch {
+            *hash = Some(blake3::hash(bytes));
+        }
+    };
+    if threads < 2 || whole < 256 * 1024 {
+        hash_batch(&mut records);
+    } else {
+        let chunk = records.len().div_ceil(threads);
+        std::thread::scope(|scope| {
+            for batch in records.chunks_mut(chunk) {
+                scope.spawn(move || hash_batch(batch));
+            }
+        });
+    }
+    let mut stored = HashMap::with_capacity(records.len());
+    for (hash, bytes) in records {
+        let hash = hash.expect("every complete record was hashed");
+        stored.insert(hash.to_hex()[..16].to_owned(), SavedShader::Raw(hash, bytes));
+    }
+    Ok((stored, whole))
+}
+
+pub(super) fn containers() -> HashMap<String, SavedShader> {
     let Some(dir) = super::blobs::dir() else { return HashMap::new() };
-    parse_shaders(&std::fs::read(dir.join(SHADERS_FILE)).unwrap_or_default()).0
+    let Ok(file) = std::fs::File::open(dir.join(SHADERS_FILE)) else { return HashMap::new() };
+    parse_shaders(BufReader::with_capacity(IO_BUFFER, file)).unwrap_or_default().0
 }
 
 /// The keys of the pipelines a draw of some run asked a quad mask variant
@@ -524,9 +552,198 @@ pub(crate) fn quads() -> HashSet<String> {
 }
 
 /// The keys of the graphics pipelines actually drawn in earlier runs.
-pub(crate) fn drawn() -> HashSet<String> {
+pub(crate) fn drawn(_catalog: Option<&[Listed]>) -> HashSet<String> {
     let Some(dir) = super::blobs::dir() else { return HashSet::new() };
-    read_keys(&dir.join(DRAWN_FILE))
+    let history = read_keys(&dir.join(DRAWN_FILE));
+    #[cfg(feature = "chaser")]
+    if let Some(mode) = recent_mode() {
+        let mut recent = std::fs::File::open(dir.join(RECENT_FILE))
+            .ok()
+            .and_then(|file| recent_keys(file, &history));
+        if matches!(mode, Retention::Predictive) {
+            let slow = std::env::var("CHASER_SLOW_KEYS").unwrap_or_default();
+            // The title can reach the shared OnceLock before the listing worker.
+            let owned;
+            let catalog = match _catalog {
+                Some(records) => records,
+                None => {
+                    owned = list();
+                    &owned
+                }
+            };
+            return predict(&history, recent.as_ref(), &slow, catalog);
+        }
+        let adaptive = matches!(mode, Retention::Adaptive);
+        let count = recent.as_ref().map_or(0, HashSet::len);
+        let mut added = 0;
+        if adaptive && let Some(keys) = recent.as_mut() {
+            let slow = std::env::var("CHASER_SLOW_KEYS").unwrap_or_default();
+            added = retain_slow_draws(keys, &history, &slow);
+        }
+        tracing::info!(all = history.len(), recent = count, adaptive, added, "Chaser recent graphics preload");
+        return recent.unwrap_or(history);
+    }
+    history
+}
+
+// Keep the full cumulative list intact. The optional snapshot only influences
+// startup residency, never whether a pipeline can be requested or built.
+#[cfg(feature = "chaser")]
+const RECENT_FILE: &str = "chaser-recent-draws.txt";
+#[cfg(feature = "chaser")]
+const RECENT_RANGE: std::ops::RangeInclusive<usize> = 128..=8192;
+
+#[cfg(feature = "chaser")]
+enum Retention {
+    Recent,
+    Adaptive,
+    Predictive,
+}
+
+#[cfg(feature = "chaser")]
+fn recent_mode() -> Option<Retention> {
+    match std::env::var("CHASER_RECENT_PRELOAD").as_deref() {
+        Ok("1") => Some(Retention::Recent),
+        Ok("adaptive") => Some(Retention::Adaptive),
+        Ok("predictive") => Some(Retention::Predictive),
+        _ => None,
+    }
+}
+
+// Model a fixed 400 MiB graphics preload allowance. A profile comparison
+// averaged ~190 KiB per pipeline. Allow extra for driver variation. This
+// bounds selections, not live driver allocations or on-demand builds.
+#[cfg(feature = "chaser")]
+const PREDICT_LIMIT: usize = (400 * 1024 * 1024) / (256 * 1024);
+
+#[cfg(feature = "chaser")]
+fn predict(
+    history: &HashSet<String>,
+    recent: Option<&HashSet<String>>,
+    slow: &str,
+    catalog: &[Listed],
+) -> HashSet<String> {
+    let mut selected = HashSet::new();
+    retain_slow_draws(&mut selected, history, slow);
+    let known = selected.len();
+    let seed = recent.unwrap_or(history);
+    let mut keys: Vec<_> = seed.iter().collect();
+    keys.sort_unstable();
+    for key in keys {
+        if selected.len() >= PREDICT_LIMIT {
+            break;
+        }
+        selected.insert(key.clone());
+    }
+    let base = selected.len();
+    if recent.is_some() && base < PREDICT_LIMIT {
+        // Count distinct recent draws sharing the same mesh graphics state.
+        // Predict base variants only. Quad masks have separate demand.
+        let mut families = HashMap::new();
+        let mut seen = HashSet::new();
+        for p in catalog {
+            if !p.shaders.iter().any(|(s, _)| *s == "mesh") {
+                continue;
+            }
+            let Some(g) = p.graphics() else { continue };
+            if g.targets.NumRenderTargets == 0 {
+                continue;
+            }
+            let key = super::make::key_of(p.shaders.iter().map(|(s, h)| (*s, h.as_str())), Some(&g));
+            if !history.contains(&key) || !seen.insert(key.clone()) {
+                continue;
+            }
+            let family = blake3::hash(g.describe().as_bytes());
+            let (hits, variants) = families.entry(family).or_insert((0usize, Vec::new()));
+            if seed.contains(&key) {
+                *hits += 1;
+            } else if !selected.contains(&key) {
+                variants.push(key);
+            }
+        }
+        fill_predictions(&mut selected, families.into_values());
+    }
+    tracing::info!(
+        known, base, extra = selected.len() - base, limit = PREDICT_LIMIT,
+        fallback = recent.is_none(), "Chaser predictive graphics preload"
+    );
+    selected
+}
+
+#[cfg(feature = "chaser")]
+fn fill_predictions(selected: &mut HashSet<String>, families: impl Iterator<Item = (usize, Vec<String>)>) {
+    let mut ranked: Vec<_> = families
+        .filter(|(hits, _)| *hits > 0)
+        .flat_map(|(hits, keys)| keys.into_iter().map(move |key| (std::cmp::Reverse(hits), key)))
+        .collect();
+    ranked.sort_unstable();
+    for (_, key) in ranked {
+        if selected.len() >= PREDICT_LIMIT {
+            break;
+        }
+        selected.insert(key);
+    }
+}
+
+// Launcher ranks measured waits longest first. Only promote keys from this
+// profile's actual graphics draw history. Compute has its own resident set.
+#[cfg(feature = "chaser")]
+fn retain_slow_draws(recent: &mut HashSet<String>, history: &HashSet<String>, slow: &str) -> usize {
+    let before = recent.len();
+    for key in slow.split_whitespace().take(super::make::startup::MAX_SLOW) {
+        if history.contains(key) && !recent.contains(key) {
+            recent.insert(key.to_owned());
+        }
+    }
+    recent.len() - before
+}
+
+#[cfg(feature = "chaser")]
+fn recent_keys(input: impl Read, history: &HashSet<String>) -> Option<HashSet<String>> {
+    let mut text = String::new();
+    let max = RECENT_RANGE.end() * 33;
+    input.take(max as u64 + 1).read_to_string(&mut text).ok()?;
+    if text.len() > max || !text.ends_with('\n') {
+        return None;
+    }
+    let mut keys = HashSet::new();
+    for key in text.lines() {
+        if !history.contains(key) || !keys.insert(key.to_owned()) {
+            return None;
+        }
+    }
+    RECENT_RANGE.contains(&keys.len()).then_some(keys)
+}
+
+#[cfg(feature = "chaser")]
+pub(super) fn save_recent() {
+    if recent_mode().is_none() {
+        return;
+    }
+    let Some(dir) = super::blobs::dir() else { return };
+    let mut keys = {
+        let noted = NOTED.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(noted) = noted.as_ref() else { return };
+        if !RECENT_RANGE.contains(&noted.drawn.len()) {
+            return;
+        }
+        noted.drawn.iter().cloned().collect::<Vec<_>>()
+    };
+    keys.sort_unstable();
+    let tmp = dir.join(format!("chaser-recent-{}.tmp", std::process::id()));
+    let write = || -> io::Result<()> {
+        let mut file = std::fs::File::create_new(&tmp)?;
+        let result = file.write_all((keys.join("\n") + "\n").as_bytes());
+        drop(file);
+        let result = result.and_then(|_| std::fs::rename(&tmp, dir.join(RECENT_FILE)));
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        result
+    };
+    if let Err(error) = write() {
+        tracing::warn!(%error, "Chaser could not save recent graphics preload");
+    }
 }
 
 /// One creation read back from the file.
@@ -676,7 +893,93 @@ pub(crate) fn list() -> Vec<Listed> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "chaser")]
+    #[test]
+    fn prediction_caps_large_sessions_and_keeps_known_waits() {
+        let history: std::collections::HashSet<_> = (0..2000).map(|i| format!("{i:032x}")).collect();
+        let slow = format!("{:032x}", 1999);
+        for recent in [None, Some(&history)] {
+            let got = super::predict(&history, recent, &format!("unknown {slow}"), &[]);
+            assert_eq!(got.len(), super::PREDICT_LIMIT);
+            assert!(got.contains(&slow) && got.is_subset(&history));
+        }
+    }
+
+    #[cfg(feature = "chaser")]
+    #[test]
+    fn prediction_prefers_frequent_states_with_stable_ties() {
+        let mut keys: std::collections::HashSet<_> = (0..super::PREDICT_LIMIT - 2).map(|i| i.to_string()).collect();
+        super::fill_predictions(&mut keys, [
+            (0, vec!["unused".into()]), (2, vec!["b".into(), "a".into()]), (3, vec!["z".into()]),
+        ].into_iter());
+        assert_eq!(keys.len(), super::PREDICT_LIMIT);
+        assert!(keys.contains("z") && keys.contains("a"));
+    }
+
+    #[cfg(feature = "chaser")]
+    #[test]
+    fn adaptive_only_promotes_bounded_known_draws() {
+        let keys: Vec<_> = (0..200).map(|i| format!("{i:032x}")).collect();
+        let history = keys.iter().cloned().collect();
+        let mut recent = std::collections::HashSet::from([keys[199].clone()]);
+        let slow = format!("unknown {} {} {}", keys[0], keys[0], keys[199]);
+        assert_eq!(super::retain_slow_draws(&mut recent, &history, &slow), 1);
+        assert_eq!(super::retain_slow_draws(&mut recent, &history, ""), 0);
+        assert_eq!(super::retain_slow_draws(&mut recent, &history, &keys.join(" ")), 191);
+        assert!(!recent.contains(&keys[192]));
+        assert!(recent.contains(&keys[199]));
+        assert!(!recent.contains("unknown"));
+    }
+    #[cfg(feature = "chaser")]
+    #[test]
+    fn recent_preload_requires_complete_known_draws() {
+        let keys: Vec<_> = (0..129).map(|i| format!("{i:032x}")).collect();
+        let history = keys.iter().cloned().collect();
+        let text = keys[..128].join("\n") + "\n";
+        assert_eq!(super::recent_keys(text.as_bytes(), &history).unwrap().len(), 128);
+        for bad in [text.trim_end().to_owned(), text[33..].to_owned(), format!("{text}{}\n", keys[0]),
+            format!("{text}{:032x}\n", 999), text.repeat(65)] {
+            assert!(super::recent_keys(bad.as_bytes(), &history).is_none());
+        }
+    }
     use super::*;
+
+    #[test]
+    fn replay_promotes_once_without_copying_or_changing_identity() {
+        let body = b"unique-replay-test-container-01";
+        let mut bytes = SHADERS_TAG.to_vec();
+        for _ in 0..2 {
+            bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(body);
+        }
+        let (mut saved, end) = parse_shaders(bytes.as_slice()).unwrap();
+        assert_eq!(end, bytes.len() as u64);
+        assert_eq!(saved.len(), 1);
+        let hash = blake3::hash(body).to_hex();
+        let entry = saved.get_mut(&hash[..16]).unwrap();
+        let ptr = entry.bytes().as_ptr();
+        let first = entry.resolve("pixel");
+        assert_eq!(first.container.as_ptr(), ptr);
+        assert_eq!(entry.bytes(), body);
+        assert!(Arc::ptr_eq(&first, &entry.resolve("pixel")));
+        assert!(Arc::ptr_eq(&first, &super::super::shader("pixel", body)));
+    }
+
+    #[test]
+    fn replay_rejects_bad_tags_and_incomplete_records() {
+        for bytes in [b"".as_slice(), b"NOTVALID", b"VICPSHD"] {
+            let (records, end) = parse_shaders(bytes).unwrap();
+            assert!(records.is_empty());
+            assert_eq!(end, 0);
+        }
+        for tail in [b"\x01\x00".as_slice(), b"\xff\xff\xff\xffabc"] {
+            let mut bytes = SHADERS_TAG.to_vec();
+            bytes.extend_from_slice(tail);
+            let (records, end) = parse_shaders(bytes.as_slice()).unwrap();
+            assert!(records.is_empty());
+            assert_eq!(end, 8);
+        }
+    }
 
     #[test]
     fn saving_indexes_the_same_complete_shaders_as_replay() {
@@ -691,14 +994,14 @@ mod tests {
             let (keys, saved) = index_records(bytes.as_slice(), SHADERS_TAG, |body| {
                 Some(blake3::hash(body).to_hex()[..16].to_owned())
             }).unwrap();
-            let (replay, read) = parse_shaders(&bytes);
+            let (replay, read) = parse_shaders(bytes.as_slice()).unwrap();
             assert_eq!((saved, read), (whole, whole));
             assert_eq!((keys.len(), replay.len()), (count, count));
             for i in 0..count {
                 let body = vec![i as u8; len];
                 let hash = blake3::hash(&body).to_hex();
                 assert!(keys.contains(&hash[..16]));
-                assert_eq!(replay[&hash[..16]], body);
+                assert_eq!(replay[&hash[..16]].bytes(), body);
             }
         }
     }

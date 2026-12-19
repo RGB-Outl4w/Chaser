@@ -17,6 +17,7 @@ namespace Chaser
         }
         public string Reason(Bag b)
         {
+            if (Key=="LeanPreload" && !b.On("FullPrecompile"))return "needsFull";
             if (Key=="Scale" && b.Get("Upscaler")=="off")return "requiresUpscaler";
             if ((Key=="Model" || Key=="Sharpen" || Key=="Filter") && b.Get("Upscaler")!="dlss")return "requiresDlss";
             if ((Key == "White" || Key == "Nits") && !b.On("Hdr")) return "requiresHdr";
@@ -58,6 +59,8 @@ namespace Chaser
             new Option("lab","Panel","0|1"),
             new Option("lab","Generation","off|2x|fsr|xess|opti"),
             new Option("lab","FullPrecompile","0|1"),
+            new Option("lab","DecodeRam","auto|repeat|0"),
+            new Option("lab","LeanPreload","0|1|recent|adaptive|predictive"),
             new Option("lab","Queries","0|1","CHASER_QUERY_POOL"),
             new Option("lab","VectorReverb","0|1"),
             new Option("input","Layout","Hybrid|Standard|Rdr2|Stock"),

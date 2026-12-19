@@ -1,6 +1,6 @@
 //! Chaser's bounded, per-profile warm-up before the title's main thread.
 use super::*;
-use crate::pipeline::{blobs, created, shader};
+use crate::pipeline::{blobs, created};
 use std::fs;
 
 const FILE: &str = "chaser-startup.txt";
@@ -8,7 +8,7 @@ const MAX_KEYS: usize = 3072;
 const MAX_MASKS: usize = 512;
 const BUDGET: Duration = Duration::from_secs(5);
 const CRITICAL_BUDGET: Duration = Duration::from_secs(10);
-pub(super) const MAX_SLOW: usize = 192;
+pub(in crate::pipeline) const MAX_SLOW: usize = 192;
 const MAX_PREDICTED: usize = 8;
 
 static KEYS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -358,7 +358,7 @@ fn warm(mut hot: HashSet<String>, began: Instant) {
     if crate::host::host().is_none() {
         return;
     }
-    let containers = created::containers();
+    let mut containers = created::containers();
     let mut batch = Vec::new();
     let mut critical = Vec::new();
     let mut compute = Vec::new();
@@ -367,7 +367,7 @@ fn warm(mut hot: HashSet<String>, began: Instant) {
         let shaders: Option<Vec<_>> = record
             .shaders
             .iter()
-            .map(|(stage, hash)| containers.get(hash).map(|bytes| shader(stage, bytes)))
+            .map(|(stage, hash)| containers.get_mut(hash).map(|saved| saved.resolve(stage)))
             .collect();
         let Some(shaders) = shaders else { continue };
         let p = shared(Pending::new(shaders, record.graphics()));

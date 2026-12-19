@@ -107,6 +107,12 @@ namespace Chaser
                             throw new Exception("Sidebar click focus outline "+key);
                         if(key!=page || pane.ActualWidth<720 || pane.ActualHeight<400 || !play.IsEnabled)
                             throw new Exception($"page {key} {pane.ActualWidth} {pane.ActualHeight} {problem}");
+                        if(key=="Presets")
+                        {
+                            var more=Descendants<ComboBox>(pane).Single(x=>x.Text==T("morePresets"));
+                            Checks.Check(more.Items.Count>3 && more.TranslatePoint(new Point(more.ActualWidth,more.ActualHeight),pane).X<=pane.ActualWidth,
+                                code+" visible additional presets "+width);
+                        }
                         if(status.ActualWidth<550 || status.ActualHeight>47 || Grid.GetColumn(status)!=1 || status.Text!=T("ready"))
                             throw new Exception("Unreadable status "+status.Text);
                         if(width==1160 || width==860 && code=="ru" && key=="Presets")

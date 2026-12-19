@@ -44,7 +44,8 @@ namespace Chaser
             "FgMode","FgAttempt","OptiLoaded","StageId","FullPrecompile","ModelK","HardwareRt","Build",
             "Vendor","DeviceId","VramMiB","Driver","MinFreeRam","MinFreeCommit","NvHeap","FsrRequested","FsrEvaluated",
             "P95Us","Over100","Over250","Longest40","GpuTrial","TrialSeen","Assist","AssistCode","CachePasses","CacheWorkerMs",
-            "AssistResult","AssistDemand","AssistWorkerUs","VectorReverb","ReverbMode","Queries","QueryServed","PresentError" };
+            "AssistResult","AssistDemand","AssistWorkerUs","VectorReverb","ReverbMode","Queries","QueryServed","PresentError",
+            "PeakWorkingSetMiB","DecodeCacheOff","TextureLevel","DecodeRepeat","LeanPreload" };
         public static readonly string[] Failures = { "", "gpuLost","outOfMemory","shaderFailure","wrongGpu","wrongScale","unclean","noWindow","noDlss","hostFailure","badGame","fsrFailure" };
         static int Num(Match m,int index) => int.Parse(m.Groups[index].Value,CultureInfo.InvariantCulture);
         public void Fail(string cause) { if (FirstFailure=="") FirstFailure=cause; }
@@ -55,11 +56,13 @@ namespace Chaser
         }
         public string ActiveNotice => Clock.ElapsedMilliseconds/1000-lastAlert<15 ? Notice : "";
         long minRam=long.MaxValue, minCommit=long.MaxValue;
-        public void Sample(int useMiB, long available, long commit)
+        long peakWorkingSet;
+        public void Sample(int useMiB, long available, long commit,long workingSetMiB=0)
         {
             lock(this)
             {
                 PeakRam=Math.Max(PeakRam,useMiB);
+                peakWorkingSet=Math.Max(peakWorkingSet,workingSetMiB);
                 if(available>=0)minRam=Math.Min(minRam,available/Space.MiB);
                 if(commit>=0)minCommit=Math.Min(minCommit,commit/Space.MiB);
                 if (available>=0 && commit>=0 && (available<5100*Space.MiB || commit<9200*Space.MiB))
@@ -381,7 +384,9 @@ namespace Chaser
                 fsr?1:0,fsrEvaluated?1:0,Percentile(95),over100,over250,maxLateRun,trial,seen?1:0,
                 assist?1:0,assist?Assist.Decision:0,cachePasses,cacheWorkerMs,
                 assist?Assist.Result:0,assist?Assist.Demand:0,assist?Assist.WorkerUs:0,
-                reverb?1:0,reverb?reverbMode:0,queries?1:0,queries && queryServed?1:0,presentError};
+                reverb?1:0,reverb?reverbMode:0,queries?1:0,queries && queryServed?1:0,presentError,
+                peakWorkingSet,profile.Get("DecodeRam")=="0"?1:0,profile.Number("Texture"),profile.Get("DecodeRam")=="repeat"?1:0,
+                !profile.On("FullPrecompile")?0:profile.Get("LeanPreload")=="predictive"?4:profile.Get("LeanPreload")=="adaptive"?3:profile.Get("LeanPreload")=="recent"?2:profile.On("LeanPreload")?1:0};
             var b=new Bag();
             for(int i=0;i<Fields.Length;i++) b[Fields[i]]=values[i].ToString(CultureInfo.InvariantCulture);
             return b;
@@ -389,7 +394,7 @@ namespace Chaser
         public static bool Confirmed(Bag row) =>
             row.On("Clean") && !row.On("FgRequested") && !row.On("FsrRequested") && !row.On("Unverified") && !row.On("Fallback") &&
             !row.On("ModeUnknown") && !row.On("Incomplete") && !row.On("Assist") && row.Number("GpuTrial")==0 &&
-            !row.On("VectorReverb") && !row.On("Queries");
+            !row.On("VectorReverb") && !row.On("Queries") && !row.On("DecodeCacheOff") && !row.On("DecodeRepeat") && row.Number("LeanPreload")==0;
         public static Bag Numeric(Bag source)
         {
             var b=new Bag();

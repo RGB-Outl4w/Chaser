@@ -53,7 +53,26 @@ namespace Chaser
             var edit=Act(T("customize"),()=>Navigate("Advanced"),false,"Advanced");
             edit.HorizontalAlignment=HorizontalAlignment.Left;edit.Height=42;
             edit.Padding=new Thickness(18,6,18,6);edit.BorderBrush=Paint(Ink);edit.Background=Paint("#99121925");
-            var copy=V(intro,headline.Gap(0,1),Text(summary,21,Ink,true).Gap(0,1),details.Gap(0,8),edit.Gap(0,23));
+            var actions=H(edit);
+            var choices=MorePresets.Choices(Gpu,draft);
+            if(choices.Count!=0)
+            {
+                var items=new List<Item>{new Item("",T("morePresets"))};
+                foreach(string id in choices.Keys)items.Add(new Item(id,T("more."+id)));
+                ComboBox more=null;
+                more=Pick(T("morePresets"),items,"",id=>{
+                    if(!choices.TryGetValue(id,out var proposal))return;
+                    more.SelectedIndex=0;
+                    string hint=id=="ram" || id=="vram"?"about."+id:
+                        Generation.Requested(proposal) && proposal["Generation"]==id?"moreFg":
+                        id=="assist" || id=="compact" || id=="dxcache"?"trial."+id:
+                        id.StartsWith("no") || id.StartsWith("model")?"moreCompare":"moreBase";
+                    Preview(proposal,T("more."+id),T(hint));
+                });
+                more.Width=302;
+                actions.Children.Add(more.Gap(12,0));
+            }
+            var copy=V(intro,headline.Gap(0,1),Text(summary,21,Ink,true).Gap(0,1),details.Gap(0,8),actions.Gap(0,23));
             copy.VerticalAlignment=VerticalAlignment.Center;
             hero.Place(copy.Gap(35,0,20));
             grid.Place(banner);

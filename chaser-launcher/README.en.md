@@ -64,6 +64,16 @@ For a smaller allowance use **Advanced → Decoded disk cache**. A lower cap lea
 - In the launcher use Tab, arrows, Enter, Esc, Ctrl+1 through Ctrl+5, Ctrl+S, Ctrl+Z and Ctrl+Enter. With an XInput controller use the D-pad, A/B, LB/RB for pages and Start to launch. To bypass **Launch directly**, hold Shift while starting Chaser or run `Chaser.exe --setup`.
 - **Performance** shows local native intervals, p99, long frames, compile waits and sampled memory. Sessions include menus and loading. Display cadence is unmeasured. CSV export contains numeric metrics only. Turn off local history in Settings to stop saving future summaries. No account or automatic uploads.
 
+**More presets** previews additional 1080p profiles, single-setting comparisons and experiments for your adapter. The list skips settings already in use. Duplicate your profile in Settings to keep a reference. Check optional components in Advanced before playing.
+
+**Adaptive** under **Keep fewer pipelines in RAM** is experimental. It extends **Last session** with previously drawn pipelines that caused waits of 50 ms or more. The launcher ranks up to 192 slow keys from your cache. It requires full precompilation and works independently of Pipeline assist. With no valid recent session it uses **On**. New areas may still stutter.
+
+**Predictive** is experimental. It prioritizes slow draws and the last session, then fills spare slots with previously drawn variants of common mesh states. Without a recent session it uses capped draw history. The 1,600-key budget estimates 400 MiB for graphics preload. Actual driver and total game memory vary. Requires full precompilation.
+
+**Last session** under **Keep fewer pipelines in RAM** is experimental. Enable full precompilation and exit normally after playing. The next launch favors graphics pipelines from that session. The first run uses **On** behavior. Loading a different area can introduce stalls. Switch back to **On** to use the full draw history. The cache stays intact.
+
+**Lower RAM** caches repeated zlib reads up to 128 MiB. This may require extra decoding. Pipeline preparation stays unchanged. With full precompilation enabled, **Keep fewer pipelines in RAM** skips retaining unused shadow variants. This can add first-use stalls. **Lower VRAM** reduces texture detail by one step. Try these separately on the same route with a warm cache. Compare peak working set, available RAM, GPU memory and frame times in Performance. Private memory includes allocations that may be outside physical RAM.
+
 ## Exit, recovery and updates
 
 Exit the game with **Alt+F4** and wait for Chaser to return. Avoid closing processes through Task Manager. An interrupted launch opens recovery. Review **Settings → Last working profile** before applying it. A session closed before renderer verification leaves the previous working profile intact.

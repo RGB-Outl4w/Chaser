@@ -13,6 +13,32 @@ const MAX_ENTRIES: usize = 4096;
 // the local profile, independent of the decoded cache's entry budget.
 const MAX_SPARE: usize = 256 * 1024;
 
+// Keep a bounded history instead of retaining the contents of every block
+// crossed during a camera pan. Collisions only affect admission. A cache
+// hit always requires the complete source identity and destination size.
+#[derive(Default)]
+struct Admission {
+    tags: Vec<u32>,
+}
+
+impl Admission {
+    fn repeated(&mut self, key: &Key) -> bool {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        const SLOTS: usize = 4096;
+        if self.tags.is_empty() {
+            if self.tags.try_reserve_exact(SLOTS).is_err() {
+                return false;
+            }
+            self.tags.resize(SLOTS, 0);
+        }
+        let mut hash = DefaultHasher::new();
+        key.hash(&mut hash);
+        let bits = hash.finish();
+        let tag = ((bits >> 32) as u32).max(1);
+        std::mem::replace(&mut self.tags[bits as usize % SLOTS], tag) == tag
+    }
+}
+
 fn recycle() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var("CHASER_ZLIB_RECYCLE").as_deref() == Ok("1"))
@@ -36,6 +62,7 @@ struct Key {
 
 #[derive(Default)]
 struct Shard {
+    admission: Admission,
     used: usize,
     order: VecDeque<Key>,
     data: HashMap<Key, (Arc<Vec<u8>>, bool)>,
@@ -125,16 +152,18 @@ fn budget_mb(ram: Option<u64>) -> usize {
     }
 }
 
-fn budget() -> usize {
-    static BYTES: OnceLock<usize> = OnceLock::new();
-    *BYTES.get_or_init(|| {
+fn budget() -> (usize, bool) {
+    static POLICY: OnceLock<(usize, bool)> = OnceLock::new();
+    *POLICY.get_or_init(|| {
+        let repeated = cfg!(feature = "chaser") && std::env::var("CHASER_ZLIB_REPEAT").as_deref() == Ok("1");
         let mb = std::env::var("LARP_INFLATE_CACHE_MB")
             .ok()
             .and_then(|s| s.parse::<usize>().ok())
             .unwrap_or_else(|| budget_mb(super::total_ram_gib()))
             .min(2048);
-        tracing::info!(mb, "dstorage: decoded zlib working set");
-        mb * MIB / SHARDS
+        let mb = if repeated { mb.min(128) } else { mb };
+        tracing::info!(mb, repeated, "dstorage: decoded zlib working set");
+        (mb * MIB / SHARDS, repeated)
     })
 }
 
@@ -189,8 +218,14 @@ fn count(hit: bool, size: usize, memory: bool, recycled: bool) {
     }
     let requests = REQUESTS.fetch_add(1, Relaxed) + 1;
     if requests % 1024 == 0 {
+        // Diagnostic only. Do not hold a shard across another lock or
+        // queue a worker behind a decoder just to report cache occupancy.
+        let retained = CACHE.get().and_then(|shards| {
+            shards.iter().try_fold(0usize, |total, shard| Some(total + shard.try_lock().ok()?.used))
+        });
         tracing::info!(
             requests,
+            retained_kib = retained.map(|bytes| bytes >> 10),
             memory = MEMORY.load(Relaxed),
             hits = HITS.load(Relaxed),
             reused_mb = BYTES.load(Relaxed) >> 20,
@@ -205,10 +240,16 @@ fn count(hit: bool, size: usize, memory: bool, recycled: bool) {
 /// handle. A new open always receives a fresh generation, even at the same
 /// path and object address. Memory sources can be overwritten between reads.
 pub(super) fn serve(request: &Request) -> Option<Result<Arc<Vec<u8>>, HRESULT>> {
-    serve_with_limit(request, budget())
+    let (limit, repeated) = budget();
+    serve_with_policy(request, limit, repeated)
 }
 
+#[cfg(test)]
 fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Arc<Vec<u8>>, HRESULT>> {
+    serve_with_policy(request, limit, false)
+}
+
+fn serve_with_policy(request: &Request, limit: usize, repeated: bool) -> Option<Result<Arc<Vec<u8>>, HRESULT>> {
     if request.options != ZLIB && request.options != (ZLIB | MEMORY_SOURCE) {
         return None;
     }
@@ -239,11 +280,12 @@ fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Arc<Vec<u8
     let key = Key { source, size };
     let bucket = shard(&key);
     let reuse = recycle();
-    let (hit, spare) = {
+    let (hit, spare, keep) = {
         let mut shard = bucket.lock().unwrap_or_else(|e| e.into_inner());
         let hit = shard.get(&key);
         let spare = if reuse && hit.is_none() { shard.take_spare(size as usize) } else { None };
-        (hit, spare)
+        let keep = !repeated || hit.is_some() || shard.admission.repeated(&key);
+        (hit, spare, keep)
     };
     count(hit.is_some(), size as usize, memory, spare.is_some());
     if let Some(data) = hit {
@@ -265,6 +307,11 @@ fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Arc<Vec<u8
         data.truncate(n);
 
         let decoded = Arc::new(data);
+        if !keep {
+            // Return the same decoded prefix to the destination writer. Its
+            // last reader releases the allocation without a cache reference.
+            return Ok(decoded);
+        }
         RETIRED.with_borrow_mut(|retired| {
             let _ = retired.try_reserve_exact(MAX_ENTRIES);
             bucket.lock().unwrap_or_else(|e| e.into_inner())
@@ -426,10 +473,33 @@ mod tests {
             160, 115, 3, 15, 60, 32, 61,
         ]);
         req.source = src.as_ptr().cast();
-        let changed = serve_with_limit(&req, MIB).unwrap().unwrap();
+        let changed = serve_with_policy(&req, MIB, true).unwrap().unwrap();
         assert_eq!(changed.as_slice(), &[0x42; 4096]);
+        assert_eq!(Arc::strong_count(&changed), 1);
+        let twice = serve_with_policy(&req, MIB, true).unwrap().unwrap();
+        let third = serve_with_policy(&req, MIB, true).unwrap().unwrap();
+        assert_eq!(changed, twice);
+        assert!(!Arc::ptr_eq(&changed, &twice));
+        assert!(Arc::ptr_eq(&twice, &third));
+        assert!(serve_with_policy(&req, 0, true).is_none());
         req.options |= super::super::BCPACK;
         assert!(serve_with_limit(&req, MIB).is_none());
+    }
+
+    #[test]
+    fn scan_history_is_bounded_and_only_admits_repeats() {
+        let mut history = Admission::default();
+        let first = key(1);
+        assert!(!history.repeated(&first));
+        assert!(!history.repeated(&key(2)));
+        assert!(history.repeated(&first));
+        for i in 3..100_000 {
+            history.repeated(&key(i));
+        }
+        assert_eq!(history.tags.len(), 4096);
+        let mut fresh = Shard::default();
+        assert!(!fresh.admission.repeated(&first));
+        assert!(fresh.data.is_empty());
     }
 
     #[test]

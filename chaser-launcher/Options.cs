@@ -242,6 +242,9 @@ namespace Chaser
             return T("sessionDetails",Num(row,"Duration",1000),Num(row,"StartMs",1000),n("Frames"),
                 Num(row,"P99Us",1000),Num(row,"WorstUs",1000),n("PeakRam"),n("PeakCard"),n("Waits"),n("WorstWait"),
                 n("Pressure"),n("RenderW"),n("RenderH"),n("OutputW"),n("OutputH"),n("Cap"),n("MaxPrep"))
+                +(row.Number("PeakWorkingSetMiB")>0?"\n"+T("peakResident",n("PeakWorkingSetMiB"),
+                    T(row.On("DecodeCacheOff")?"value.off":row.On("DecodeRepeat")?"value.repeat":"value.auto"),Metric("Texture",row.Get("TextureLevel"))):"")
+                +(row.Number("LeanPreload")>0?"\n"+Label("LeanPreload")+" · "+T(row.Number("LeanPreload")==4?"value.predictive":row.Number("LeanPreload")==3?"value.adaptive":row.Number("LeanPreload")==2?"value.recent":"value.1"):"")
                 +(row.Number("MinFreeRam",-1)>=0 && row.Number("MinFreeCommit",-1)>=0 ?
                      "\n"+T("minFree",Num(row,"MinFreeRam"),Num(row,"MinFreeCommit")):"")
                 +"\n"+T(row.On("FgRequested")?"fgDisplayNA":"displayNA")+(row.On("Assist")?"":"\n"+T(row.On("Observer")?"observed":"fixed"))+ModeReport(row)+Session.DeviceCodes(row)+

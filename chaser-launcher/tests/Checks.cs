@@ -149,6 +149,7 @@ namespace Chaser
             Check(Bindings.KeyName(Key.D2)=="2" && Bindings.KeyName(Key.LeftShift)=="Shift","keyboard capture");
             var p=Profiles.Defaults();
             Check(Profiles.Classify(p)=="Balanced","native reference");
+            VerifyMorePresets(p,a,b);
             foreach(string tier in Profiles.Presets)Check(Profiles.Classify(Profiles.Preset(p,tier))==tier,"classify "+tier);
             Check(Profiles.Map(p)["MoveUp"]=="W" && Profiles.Map(p)["A"]=="Enter","Hybrid keyboard and boat");
             Check(!Bindings.Conflicts(p,"AircraftYawLeft","Q").Any(),"context overrides");
@@ -336,9 +337,39 @@ namespace Chaser
             Environment.SetEnvironmentVariable("LARP_LAZY_PIPELINES","0");
             var info=Runtime.Plan(s,g,m,true);var e=info.EnvironmentVariables;
             Check(e["LARP_LAZY_PIPELINES"]=="1","selective startup by default");
+            s.Saved["DecodeRam"]="0";
+            Check(e["LARP_INFLATE_CACHE_MB"]==null &&
+                Runtime.Plan(s,g,new Session(),true).EnvironmentVariables["LARP_INFLATE_CACHE_MB"]=="0",
+                "disable only the in-memory decode cache on request");
+            s.Saved["DecodeRam"]="repeat";
+            var repeatPlan=Runtime.Plan(s,g,new Session(),true).EnvironmentVariables;
+            Check(repeatPlan["CHASER_ZLIB_REPEAT"]=="1" && repeatPlan["LARP_INFLATE_CACHE_MB"]==null &&
+                Runtime.Plan(s,g,null,false).EnvironmentVariables["CHASER_ZLIB_REPEAT"]==null,"isolated admission policy");
+            s.Saved["DecodeRam"]="auto";
+            s.Saved["LeanPreload"]="1";
+            Check(Runtime.Plan(s,g,new Session(),true).EnvironmentVariables["LARP_PRELOAD_NO_DEPTH"]==null,"lazy loading is unaffected");
             VerifyExperiments(g,igpu);
             s.Saved["FullPrecompile"]="1";
             var full=Runtime.Plan(s,g,new Session(),true).EnvironmentVariables;
+            Check(full["LARP_PRELOAD_NO_DEPTH"]=="drawn" &&
+                Runtime.Plan(s,g,null,false).EnvironmentVariables["LARP_PRELOAD_NO_DEPTH"]==null &&
+                !Session.Confirmed(new Bag{["Clean"]="1",["LeanPreload"]="1"}),"selective retention, probe and recovery");
+            s.Saved["LeanPreload"]="recent";
+            var recent=Runtime.Plan(s,g,new Session(),true).EnvironmentVariables;
+            Check(recent["CHASER_RECENT_PRELOAD"]=="1" && recent["LARP_PRELOAD_NO_DEPTH"]=="drawn" &&
+                full["CHASER_RECENT_PRELOAD"]==null && Runtime.Plan(s,g,null,false).EnvironmentVariables["CHASER_RECENT_PRELOAD"]==null &&
+                !Session.Confirmed(new Bag{["Clean"]="1",["LeanPreload"]="2"}),"recent graphics retention and recovery");
+            s.Saved["LeanPreload"]="adaptive";
+            var retained=Runtime.Plan(s,g,new Session(),true).EnvironmentVariables;
+            Check(retained["CHASER_RECENT_PRELOAD"]=="adaptive" && retained["LARP_PRELOAD_NO_DEPTH"]=="drawn" &&
+                Runtime.Plan(s,g,null,false).EnvironmentVariables["CHASER_RECENT_PRELOAD"]==null &&
+                !Session.Confirmed(new Bag{["Clean"]="1",["LeanPreload"]="3"}),"adaptive graphics retention and recovery");
+            s.Saved["LeanPreload"]="predictive";
+            var predicted=Runtime.Plan(s,g,new Session(),true).EnvironmentVariables;
+            Check(predicted["CHASER_RECENT_PRELOAD"]=="predictive" && predicted["LARP_PRELOAD_NO_DEPTH"]=="drawn" &&
+                Runtime.Plan(s,g,null,false).EnvironmentVariables["CHASER_RECENT_PRELOAD"]==null &&
+                !Session.Confirmed(new Bag{["Clean"]="1",["LeanPreload"]="4"}),"predictive graphics retention and recovery");
+            s.Saved["LeanPreload"]="0";
             Check(full["LARP_LAZY_PIPELINES"]=="0" && full["LARP_WAIT_PIPELINES"]=="1" &&
                 full["LARP_QUAD_VARIANT_WAIT"]=="1","full startup keeps draw waits");
             Check(Runtime.Plan(s,g,null,false).EnvironmentVariables["LARP_LAZY_PIPELINES"]=="1","preflight stays selective");
@@ -422,6 +453,46 @@ namespace Chaser
             File.Delete(dll);Reject(()=>Package.CheckManifest(engine,"engine",true),"badRuntime");
             File.WriteAllText(dll,"incomplete");Reject(()=>Package.CheckManifest(engine,"engine",true),"badRuntime");
             Directory.Delete(engine,true);
+        }
+        static void VerifyMorePresets(Bag p,Bag a,Bag b)
+        {
+            var sample=p.Copy();
+            sample["Generation"]="2x";sample["Scale"]="native";sample["Queries"]="1";
+            sample["FullPrecompile"]="1";sample["GpuTrial"]="dxcache";sample["Texture"]="1";
+            sample["Cache"]="4";sample["Layout"]="Stock";sample["Panel"]="1";
+            var original=sample.Copy();
+            var rtx=new Gpu{Vendor=0x10de,Name="RTX 5060",Shader=0x66,Dxr=11,Supported=true,Vram=8*Space.GiB};
+            var menu=MorePresets.Choices(rtx,sample);
+            Check(menu["ram"]["DecodeRam"]=="repeat" && menu["ram"].On("FullPrecompile") &&
+                menu["ram"]["Generation"]=="2x" && menu["ram"]["Scale"]=="native" &&
+                menu["vram"]["Texture"]=="2" && sample.Same(original),"memory drafts keep rendering and source");
+            foreach(var id in new[]{"noQueries","noFg","noRt","modelK","vram","fsr","xess"})
+                Check(menu[id].Count(x=>sample[x.Key]!=x.Value)==1,"one difference "+id);
+            Check(menu["assist"]["Generation"]=="off" && !menu["assist"].On("FullPrecompile") &&
+                menu["compact"]["Generation"]=="off" && menu["compact"]["GpuTrial"]=="compact","native experiment conflicts");
+            var older=new Gpu{Vendor=0x10de,Name="RTX 3070",Shader=0x66,Supported=true,Dxr=11};
+            var amd=new Gpu{Vendor=0x1002,Name="Radeon",Shader=0x66,Supported=true,Uma=1};
+            Check(!MorePresets.Choices(older,p).ContainsKey("2x") && MorePresets.Choices(older,p).ContainsKey("xess") &&
+                MorePresets.Choices(null,p).Count==0,"generation hardware limits");
+            var otherMenu=MorePresets.Choices(amd,p);
+            Check(!otherMenu.ContainsKey("compact") && !otherMenu.ContainsKey("dxcache") &&
+                otherMenu["xess"]["Upscaler"]=="fsr" && otherMenu["xess"]["Reflex"]=="off","integrated Radeon choices");
+            foreach(var pair in menu.Concat(MorePresets.Choices(rtx,p)).Concat(otherMenu))
+            {
+                Profiles.Validate(pair.Value);
+                Check(a.ContainsKey("more."+pair.Key) && b.ContainsKey("more."+pair.Key),"preset label "+pair.Key);
+            }
+            Check(menu.Values.All(x=>x["Cache"]=="4" && x["Layout"]=="Stock" && x.On("Panel")),"personal preferences preserved");
+            var legacyProfile=Profiles.Export(p);legacyProfile.Remove("DecodeRam");
+            Check(Profiles.Import(legacyProfile).Same(p),"legacy automatic RAM cache");
+            var measured=new Session();
+            measured.Sample(21500,6000*Space.MiB,12000*Space.MiB,15300);
+            measured.Sample(22000,5800*Space.MiB,11800*Space.MiB,15000);
+            var row=Session.Numeric(measured.Finish(0,menu["ram"],"17"));
+            Check(row.Number("PeakWorkingSetMiB")==15300 && row.Number("PeakRam")==22000 &&
+                row.Number("TextureLevel")==1 && row.On("DecodeRepeat") &&
+                !Session.Confirmed(new Bag{["Clean"]="1",["DecodeRepeat"]="1"}) &&
+                !Session.Confirmed(new Bag{["Clean"]="1",["DecodeCacheOff"]="1"}),"resident peak, cache and recovery");
         }
     }
 }
