@@ -910,17 +910,10 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
 /// `whole`, else 0), each other one's heap tile for each of its tiles, and
 /// the heap's tiles.
 ///
-/// Every heap tile has the members on it, and a member goes on a tile only
-/// if it shares a page with every member there: so two members overlap
-/// only where the title has them share a page, as placed members do
-/// ([`pack`]), tile by tile. A heap tile stands for each of the title's
-/// pages, ordered first by the pages of the whole members, in address
-/// order, so that one finds its own pages next to each other; a member in
-/// tiles maps its tiles to its pages in address order. Then the whole
-/// members, largest first, each at the lowest offset on its alignment
-/// where every tile takes it; then the tiles a member has past its pages
-/// (the host's copy larger than the title's), each at the first tile that
-/// takes it, new tiles past the end where none does.
+/// Exact-page packing adapted from recompdev/tequila 49973e7 / 56824e2
+/// (GPL-3.0). Place contiguous members first. An occupied tile can be
+/// reused only for the very same guest page, even between two whole
+/// members. Host expansion and detached members have no page to share.
 fn tile_layout(
     sizes: &[(u64, u64)],
     whole: &[bool],
@@ -930,36 +923,26 @@ fn tile_layout(
     let tile = PAGE as u64;
     let n = sizes.len();
     let tiles_of = |i: usize| sizes[i].0.div_ceil(tile) as usize;
-    // The members in tiles over each page (a member's pages past its tiles
-    // are not its).
-    let mut over: HashMap<[usize; 2], Vec<usize>> = HashMap::new();
-    for i in (0..n).filter(|&i| !whole[i]) {
-        for &page in pages_of[i].iter().take(tiles_of(i)) {
-            over.entry(page).or_default().push(i);
-        }
-    }
+    // Only whole members need a placement search. After that, the first
+    // occurrence of a page is its canonical tile for reserved resources.
     let mut index: HashMap<[usize; 2], u32> = HashMap::new();
     let mut on: Vec<Vec<usize>> = Vec::new();
-    let fits = |there: &[usize], i: usize| there.iter().all(|&j| j == i || shares[i][j]);
-    // The whole members first, largest first, each at the lowest offset on
-    // its alignment where every tile takes it; a page of its not given a
-    // tile yet goes on the tile it lies on there (with the members over
-    // it), so the members over its pages share its tiles.
     let mut offsets = vec![0u64; n];
     let mut wholes: Vec<usize> = (0..n).filter(|&i| whole[i]).collect();
     wholes.sort_by_key(|&i| (std::cmp::Reverse(sizes[i].0), i));
-    let empty = Vec::new();
     for i in wholes {
         let (count, step) = (tiles_of(i), (sizes[i].1 / tile).max(1) as usize);
         let pages = &pages_of[i];
         let takes = |at: usize| {
             (0..count).all(|k| {
-                let there = on.get(at + k).unwrap_or(&empty);
-                let fresh = pages.get(k).filter(|p| !index.contains_key(*p));
-                fits(there, i)
-                    && fresh.is_none_or(|p| {
-                        over.get(p).unwrap_or(&empty).iter().all(|&m| !there.contains(&m) && fits(there, m))
+                let t = at + k;
+                on.get(t).is_none_or(|there| {
+                    there.iter().all(|&j| {
+                        // Two missing pages are private tails, never a match.
+                        let other = t - (offsets[j] / tile) as usize;
+                        shares[i][j] && pages.get(k).is_some_and(|p| pages_of[j].get(other) == Some(p))
                     })
+                })
             })
         };
         let mut at = 0;
@@ -971,54 +954,37 @@ fn tile_layout(
         }
         for k in 0..count {
             on[at + k].push(i);
-            if let Some(&page) = pages.get(k)
-                && !index.contains_key(&page)
-            {
-                index.insert(page, (at + k) as u32);
-                on[at + k].extend(over.get(&page).unwrap_or(&empty));
+            if let Some(&page) = pages.get(k) {
+                index.entry(page).or_insert((at + k) as u32);
             }
         }
         offsets[i] = at as u64 * tile;
     }
-    // Every other page, in the order of their names, on the first tile
-    // whose members all share a page with every member over it (a whole
-    // one's past its own pages, mostly), else on a new tile.
-    let mut rest: Vec<[usize; 2]> = over.keys().filter(|p| !index.contains_key(*p)).copied().collect();
-    rest.sort_unstable();
-    let whole_tiles = on.len();
-    for page in rest {
-        let members = &over[&page];
-        // (Never a tile a member over it is on already: two of its own
-        // tiles would be one.)
-        let at = (0..whole_tiles).find(|&t| members.iter().all(|&m| !on[t].contains(&m) && fits(&on[t], m)));
-        let at = at.unwrap_or_else(|| {
-            on.push(Vec::new());
-            on.len() - 1
-        });
-        index.insert(page, at as u32);
-        on[at].extend(members);
-    }
-    // The tiles of members in tiles over their pages.
-    let mut maps: Vec<Option<Vec<u32>>> = vec![None; n];
+    // Policy and format exclusions have detached a partner by clearing
+    // its pages. Every remaining distinct page gets its own tile, in
+    // deterministic page order, even if another page of the pair overlaps.
+    let mut rest = Vec::new();
     for i in (0..n).filter(|&i| !whole[i]) {
-        maps[i] = Some(pages_of[i].iter().take(tiles_of(i)).map(|p| index[p]).collect());
+        rest.extend(pages_of[i].iter().take(tiles_of(i)).filter(|p| !index.contains_key(*p)).copied());
     }
-    let takes = |on: &[Vec<usize>], t: usize, i: usize| on.get(t).is_none_or(|there| fits(there, i));
-    for i in 0..n {
-        let Some(map) = maps[i].as_mut() else { continue };
-        let mut t = 0;
+    rest.sort_unstable();
+    rest.dedup();
+    let mut top = on.len() as u32;
+    for page in rest {
+        index.insert(page, top);
+        top += 1;
+    }
+    let mut maps = vec![None; n];
+    for i in (0..n).filter(|&i| !whole[i]) {
+        let mut map = Vec::with_capacity(tiles_of(i));
+        map.extend(pages_of[i].iter().take(tiles_of(i)).map(|p| index[p]));
         while map.len() < tiles_of(i) {
-            if t == on.len() {
-                on.push(Vec::new());
-            }
-            if !on[t].contains(&i) && takes(&on, t, i) {
-                on[t].push(i);
-                map.push(t as u32);
-            }
-            t += 1;
+            map.push(top);
+            top += 1;
         }
+        maps[i] = Some(map);
     }
-    (offsets, maps, on.len() as u64)
+    (offsets, maps, u64::from(top))
 }
 
 /// A member (or its tiles of its own) as [`pack`] lays it out.
@@ -1446,13 +1412,12 @@ mod tiled_layout_tests {
         shares[0][1] = true;
         shares[1][0] = true;
         let (offsets, maps, top) = tile_layout(&sizes, &whole, &pages_of, &shares);
-        // The whole one on its own pages; 1 over its page, then on 0's
-        // second tile (they share), then a new tile (not 2's).
+        // Only the first page is shared. The two overflow tiles are private.
         assert_eq!(offsets[0], 0);
         assert!(maps[0].is_none());
-        assert_eq!(maps[1].as_deref(), Some(&[0, 1, 3][..]));
+        assert_eq!(maps[1].as_deref(), Some(&[0, 3, 4][..]));
         assert_eq!(maps[2].as_deref(), Some(&[2][..]));
-        assert_eq!(top, 4);
+        assert_eq!(top, 5);
         // Sound: no tile holds two members that do not share.
         let mut on = vec![Vec::new(); top as usize];
         for t in 0..2 {
@@ -1464,6 +1429,37 @@ mod tiled_layout_tests {
             }
         }
         assert!(on.iter().all(|there| there.iter().all(|&i| there.iter().all(|&j| i == j || shares[i][j]))));
+    }
+
+    #[test]
+    fn reserved_pages_and_host_expansion_cannot_borrow_unrelated_tiles() {
+        let t = PAGE as u64;
+        let pages = [vec![[0, 1], [0, 2]], vec![[0, 1], [0, 3]], vec![[0, 1], [0, 3]]];
+        let shares = vec![vec![true; 3]; 3];
+        let (offsets, maps, top) = tile_layout(&[(3 * t, t); 3], &[true, false, false], &pages, &shares);
+        assert_eq!(offsets[0], 0);
+        // Both reserved members map the same two pages, one on the whole
+        // member and one new. All three members have a private third tile.
+        assert_eq!(maps[1].as_deref(), Some(&[0, 3, 4][..]));
+        assert_eq!(maps[2].as_deref(), Some(&[0, 3, 5][..]));
+        assert_eq!(top, 6);
+    }
+
+    #[test]
+    fn whole_members_require_the_same_page_at_every_overlapping_tile() {
+        let t = PAGE as u64;
+        let shares = vec![vec![false, true], vec![true, false]];
+        let check = |second, tiles, expected| {
+            let pages = [vec![[0, 1], [0, 2]], second];
+            let (offsets, _, top) = tile_layout(&[(tiles * t, t); 2], &[true; 2], &pages, &shares);
+            assert_eq!(offsets, [0, expected * t]);
+            assert_eq!(top, expected + tiles);
+        };
+        check(vec![[0, 1], [0, 3]], 2, 2); // matching prefix, different suffix
+        check(vec![[0, 2], [0, 3]], 2, 1); // exact shifted overlap
+        check(vec![[0, 1], [0, 2]], 2, 0); // identical pages
+        check(vec![[0, 1], [0, 2]], 3, 3); // identical pages but private tails
+        check(vec![], 2, 2); // detached despite a stale pairwise permission
     }
 
     #[test]
