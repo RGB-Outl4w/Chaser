@@ -1328,7 +1328,8 @@ fn wait_lasting(p: &Arc<Pending>, frame: u64) {
         bump(p);
         until_made(p, left);
     }
-    let waited = started.elapsed().min(left);
+    let elapsed = started.elapsed();
+    let waited = account_budget_wait(elapsed, left, crate::host::note_hitch_us);
     {
         let mut spent = SPENT.lock().unwrap_or_else(|e| e.into_inner());
         if spent.frame == frame {
@@ -1825,7 +1826,8 @@ fn wait(p: &Pending, frame: u64) {
     } else {
         until_made(p, left);
     }
-    let waited = started.elapsed().min(left);
+    let elapsed = started.elapsed();
+    let waited = account_budget_wait(elapsed, left, crate::host::note_hitch_us);
     {
         let mut spent = SPENT.lock().unwrap_or_else(|e| e.into_inner());
         // A frame that began meanwhile has its own budget.
@@ -1836,7 +1838,7 @@ fn wait(p: &Pending, frame: u64) {
     #[cfg(feature = "diagnostics")]
     crate::copystat::add(
         crate::copystat::C::PipelineWaitUs,
-        started.elapsed().as_micros() as u64,
+        elapsed.as_micros() as u64,
     );
 }
 
@@ -2652,9 +2654,27 @@ fn say_drained() {
     }
 }
 
+fn account_budget_wait(elapsed: Duration, left: Duration, note: impl FnOnce(usize, u64)) -> Duration {
+    note(crate::host::HITCH_PSO_WAIT, elapsed.as_micros() as u64);
+    elapsed.min(left)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn budget_wait_reports_full_elapsed_once_on_completion_and_timeout() {
+        let left = Duration::from_micros(500);
+        for (elapsed_us, charged_us) in [(123, 123), (500, 500), (701, 500)] {
+            let mut recorded = Vec::new();
+            let charged = account_budget_wait(Duration::from_micros(elapsed_us), left, |slot, us| {
+                recorded.push((slot, us));
+            });
+            assert_eq!(recorded, [(crate::host::HITCH_PSO_WAIT, elapsed_us)]);
+            assert_eq!(charged, Duration::from_micros(charged_us));
+        }
+    }
 
     const GIB: u64 = 1 << 30;
 
