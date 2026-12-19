@@ -348,6 +348,11 @@ namespace Chaser
             s.Saved["DecodeRam"]="auto";
             s.Saved["LeanPreload"]="1";
             Check(Runtime.Plan(s,g,new Session(),true).EnvironmentVariables["LARP_PRELOAD_NO_DEPTH"]==null,"lazy loading is unaffected");
+            Check(string.Join("|",Profiles.Options.Single(o=>o.Key=="Output").Values)==
+                "1920x1080|1280x720|1664x936|1680x1050|1920x1200|2560x1440","fixed output presets");
+            var child=Runtime.ProcessInfo("--version");
+            Check(!child.UseShellExecute && child.WorkingDirectory==Package.Engine && child.FileName==Package.Host,
+                "host retains Engine lookup");
             VerifyExperiments(g,igpu);
             s.Saved["FullPrecompile"]="1";
             var full=Runtime.Plan(s,g,new Session(),true).EnvironmentVariables;

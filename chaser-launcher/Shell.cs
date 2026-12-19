@@ -6,6 +6,8 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
+using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -16,6 +18,7 @@ using System.Windows.Shell;
 using System.Windows.Threading;
 using static Chaser.Design;
 
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 [assembly: AssemblyTitle("Chaser")]
 [assembly: AssemblyProduct("Chaser")]
 [assembly: AssemblyVersion("1.0.4.0")]
@@ -26,8 +29,27 @@ namespace Chaser
 {
     internal static class Program
     {
+        // VODKA 1b58668 / b6eba2c. Apply to this process only. The host
+        // still needs normal app-local lookup in Engine.
+        [DllImport("kernel32.dll", ExactSpelling=true, SetLastError=true)]
+        static extern bool SetDefaultDllDirectories(uint flags);
+
+        internal static void RestrictDllSearch()
+        {
+            const uint System32Only=0x800;
+            if(!SetDefaultDllDirectories(System32Only))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        }
+
         [STAThread]
         public static int Main(string[] args)
+        {
+            RestrictDllSearch();
+            return Run(args);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static int Run(string[] args)
         {
             string code=CultureInfo.CurrentUICulture.TwoLetterISOLanguageName=="ru" ? "ru":"en";
             var language=new Locale(code);
