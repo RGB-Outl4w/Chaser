@@ -18,6 +18,8 @@ namespace Chaser
             var active=bindings ?? draft;
             string current=active.Get(key);
             var values=o.Values.Contains(current)?o.Values:o.Values.Concat(new[]{current});
+            if(key=="Generation")values=values.Where(s=>s==current ||
+                ((s!="3x" && s!="4x" || Generation.Multi(Gpu)) && (s!="xess3" && s!="xess4" || Generation.Arc(Gpu))));
             if(key=="Scale" && draft.Get("Upscaler")=="fsr")values=values.Where(s=>s!="native");
             var field=Pick(Label(key),values.Select(s=>new Item(s,Metric(key,s))),current,v=>{
                 if(bindings==null)Change(key,v);
@@ -43,7 +45,7 @@ namespace Chaser
         }
         FrameworkElement Advanced()
         {
-            string[] groups={"screen","image","latency","tuning","lab"};
+            string[] groups={"screen","image","latency","tuning","lab","world"};
             var sections=new Dictionary<string,FrameworkElement>();
             var row=Cols(-1,260);
             row.Place(Text(T("restart"),14,Muted,false,true).Gap(0,0,12));
@@ -63,7 +65,14 @@ namespace Chaser
                 var entries=new List<UIElement>();
                 foreach(var option in Profiles.Options.Where(o=>o.Group==key))
                 {
+                    if(option.Key=="WarpReach" && !draft.On("Warp"))continue;
                     entries.Add(Choice(option));
+                    if(option.Key=="Reconstruct" && Generation.Extra(draft).Any())
+                    {
+                        string reason=Generation.ExtraReason(Gpu,draft);
+                        entries.Add(Line(T("extraSetup"),reason==""?string.Join(" + ",Generation.Extra(draft).Select(c=>c.Version)):T(reason),
+                            Act(T("fgCheck"),()=>SetupGeneration(false))));
+                    }
                     if(option.Key=="Generation" && Generation.Requested(draft))entries.Add(GenerationHelp());
                     if(option.Key=="Upscaler" && draft["Upscaler"]=="fsr")
                         entries.Add(Line(Generation.Amd.Version,T("fsrHelp"),Act(T("fgCheck"),()=>SetupGeneration(true))));
@@ -73,7 +82,6 @@ namespace Chaser
                     entries.Insert(0,Line(T("adapter"),T("adapterHint"),AdapterPicker()));
                     entries.Insert(1,Line(T("monitor"),T("monitorHint"),Text(DisplayLabel(),14,Ink,true,true)));
                 }
-                if(key=="image")entries.Add(Line(T("reconstruction"),T("rrHint"),Text(T("value.off"),14,Muted)));
                 if(key=="tuning")
                 {
                     bool full=draft.On("FullPrecompile");
@@ -210,6 +218,9 @@ namespace Chaser
             if(trial==4 && row.Number("CachePasses")>0)
                 text+="\n"+T("cachePassTime",Num(row,"CachePasses"),Num(row,"CacheWorkerMs"));
             if(row.On("CatchUp"))text+="\n"+T("option.CatchUp");
+            if(row.On("Warp"))text+="\n"+T("option.Warp")+" · "+T(row.On("WarpSeen")?"extraSeen":"extraUnknown");
+            if(row.On("Reconstruct"))text+="\n"+T("option.Reconstruct")+" · "+T(row.On("RrSeen")?"extraSeen":"extraUnknown");
+            if(row.On("Mods"))text+="\n"+T("modsReport",row.Number("ModsLoaded"),row.Number("ModsFailed"));
             if(row.On("SplitLighting"))text+="\n"+T("option.SplitLighting");
             if(row.On("Queries"))
                 text+="\n"+T("option.Queries")+" · "+T(row.On("QueryServed")?"queryServed":"trialMissing");
@@ -229,7 +240,7 @@ namespace Chaser
                 string name=id>0 && id<Generation.Modes.Length ? Metric("Generation",Generation.Modes[id]) : T("statusUnknown");
                 string result=row.ContainsKey("FgAttempt") && !row.On("FgAttempt")?"fgSkipped":
                     row.On("OptiLoaded")?"fgLoaded":!row.On("FgReported")?"fgNoResult":
-                    id==2?"fgSubmitted":id==3?"fgShown":"fgResult";
+                    id==2?"fgSubmitted":Generation.Xe(id)?"fgShown":"fgResult";
                 text+="\n"+name+" · "+T(result);
             }
             if(row.Number("WarmMs",-1)>=0)text+="\n"+T("warmCost",Num(row,"WarmMs"));

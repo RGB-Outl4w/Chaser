@@ -43,7 +43,7 @@ namespace Chaser
                 if(Files.InCheckout(Output))throw new Exception("Checks require an external QA directory");
                 Directory.CreateDirectory(Output);
                 if(args[0]=="unit"){Unit();return Summary();}
-                if(args[0]=="components" && args.Length==3){CheckComponents(args[2]);return Summary();}
+                if(args[0]=="components" && (args.Length==3 || args.Length==4)){CheckComponents(args[2],args.Length==4?args[3]:null);return Summary();}
                 if(args[0]=="online")
                 {
                     bool installed=args.Length>2 && args[2]=="installed";
@@ -410,6 +410,7 @@ namespace Chaser
             var native=Runtime.Plan(s,g,new Session(),true).EnvironmentVariables;
             Check(native["LARP_FRAME_GENERATION"]=="0" && native["LARP_STREAMLINE_DIR"]==null,"missing Streamline stays native");
             VerifyGeneration(s,g,igpu);
+            Verify1041();
             var sample=new Session{FgAttempt=true};
             sample.Observe("DLSS frame generation: running status=0x0 presented_each=2 most_generated=1");
             Check(sample.Finish(0,s.Saved,g.Id).On("FgReported"),"Streamline telemetry");

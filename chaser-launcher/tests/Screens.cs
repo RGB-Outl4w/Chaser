@@ -272,6 +272,29 @@ namespace Chaser
             Checks.Check(Dirty && draft.Get("Generation")=="2x","experimental 2x selection");
             Revert();Pump();
             Checks.Check(!Dirty && draft.Get("Generation")=="off","native by default");
+            FindField(pane,Label("Warp")).SelectedIndex=1;Pump();
+            FindField(pane,Label("WarpReach")).SelectedIndex=3;Pump();
+            FindField(pane,Label("Reconstruct")).SelectedIndex=1;Pump();
+            Checks.Check(draft.On("Warp") && draft["WarpReach"]=="2.5" && draft.On("Reconstruct") &&
+                Descendants<Button>(pane).Any(b=>AutomationProperties.GetName(b)==T("fgCheck")),"visible Frame Warp reach and setup");
+            Revert();Pump();
+            Checks.Check(draft.On("Warp") && !draft.On("Reconstruct"),"undo only last experiment");
+            ResetDraft();Pump();
+            Navigate("Mods");Pump();
+            var lib=new ModLibrary(store.User);
+            System.IO.Directory.CreateDirectory(lib.Root);
+            string testPath=lib.FileFor("Example.asi",true);
+            Checks.TestPlugin(testPath,1);
+            Render();Pump();
+            Shot("en-Mods-active");
+            var toggle=Descendants<Button>(pane).Single(b=>AutomationProperties.GetName(b)==T("modsDisable"));
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Checks.Check(lib.Entries(false).Single()=="Example.asi" &&
+                !Descendants<Button>(pane).Single(b=>AutomationProperties.GetName(b)==T("modsPlay")).IsEnabled,"disable last mod disables modded play");
+            lib.Remove("Example.asi",false);
+            Render();Pump();
+            Checks.Check(Descendants<Button>(pane).Any(b=>AutomationProperties.GetName(b)==T("modsRestore")),"restore button after removal");
+            Navigate("Advanced");Pump();
             FindField(pane,Label("FullPrecompile")).SelectedIndex=1;Pump();
             Checks.Check(Dirty && draft.On("FullPrecompile"),"enable full preparation in Advanced");
             Revert();Pump();

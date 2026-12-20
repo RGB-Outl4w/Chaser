@@ -89,12 +89,12 @@ namespace Chaser
         }
 
         // Opt-in test with externally provisioned official DLLs, never in the repo.
-        static void CheckComponents(string source)
+        static void CheckComponents(string source,string optional)
         {
             var s=new Store(Path.Combine(Output,"Components "+Files.Id()),"en");
             s.Install["Game"]=Output;s.Install["Shaders"]=Output;
             var gpu=new Gpu{Vendor=0x10de,Shader=0x66,Supported=true,Name="NVIDIA GeForce RTX 5060",Id="17"};
-            foreach(string mode in Generation.Modes.Skip(1))
+            foreach(string mode in Generation.Modes.Skip(1).Where(x=>x!="xess3" && x!="xess4"))
             {
                 s.Saved["Generation"]=mode;
                 foreach(var c in Generation.Required(s.Saved))
@@ -115,13 +115,34 @@ namespace Chaser
                 }
                 var e=Runtime.Plan(s,gpu,new Session(),true).EnvironmentVariables;
                 Check(e["LARP_NO_MODS"]=="1" && e["LARP_FRAME_WARP"]=="off" &&
-                    (e["LARP_FRAME_GENERATION"]=="2")==(mode=="2x" || mode=="fsr") &&
-                    (e["LARP_STREAMLINE_DIR"]!=null)==(mode=="2x") && (e["LARP_FSR_PATH"]!=null)==(mode=="fsr") &&
+                    e["LARP_FRAME_GENERATION"]==(Generation.Dlss(s.Saved)?mode.Substring(0,1):mode=="fsr"?"2":"0") &&
+                    (e["LARP_STREAMLINE_DIR"]!=null)==Generation.Dlss(s.Saved) && (e["LARP_FSR_PATH"]!=null)==(mode=="fsr") &&
                     (e["LARP_XESS_FG"]=="2" && e["LARP_REFLEX"]=="off")== (mode=="xess") &&
                     (e["CHASER_OPTISCALER"]=="1")== (mode=="opti"),mode+" single generator");
                 foreach(var safe in new[]{Runtime.Plan(s,gpu,null,false),Runtime.Plan(s,gpu,new Session(),true,false)})
                     Check(safe.EnvironmentVariables["CHASER_OPTISCALER"]==null && safe.EnvironmentVariables["LARP_XESS_FG"]=="0" &&
                         safe.EnvironmentVariables["LARP_FRAME_GENERATION"]=="0",mode+" preflight / declined");
+            }
+            if(optional!=null)
+            {
+                gpu.Dxr=11;
+                s.Saved["Warp"]="1";s.Saved["Reconstruct"]="1";s.Saved["WarpReach"]="2.5";
+                foreach(var c in Generation.Extra(s.Saved))c.Import(s.User,Path.Combine(optional,c.Folder));
+                foreach(string mode in new[]{"off","2x","3x","4x"})
+                {
+                    s.Saved["Generation"]=mode;
+                    var e=Runtime.Plan(s,gpu,new Session(),true).EnvironmentVariables;
+                    Check(e["LARP_FRAME_WARP"]=="on" && e["LARP_FRAME_WARP_MAX_DEG"]=="2.5" &&
+                        (e["LARP_FRAME_WARP_WITH_FG"]=="1")== (mode!="off") && e["LARP_RR"]=="on" &&
+                        File.Exists(Path.Combine(e["CHASER_RR_PATH"],"nvngx_dlssd.dll")) &&
+                        File.Exists(Path.Combine(e["LARP_LATEWARP_PATH"],"nvngx_latewarp.dll")),mode+" verified warp and RR");
+                }
+                var probe=Runtime.Plan(s,gpu,null,false).EnvironmentVariables;
+                Check(probe["LARP_FRAME_WARP"]=="off" && probe["LARP_RR"]=="off" && probe["LARP_LATEWARP_PATH"]==null &&
+                    probe["CHASER_RR_PATH"]==null,"no extra files during probe");
+                File.WriteAllText(Path.Combine(s.User,"Latewarp","unexpected.dll"),"unexpected");
+                Reject(()=>Runtime.Plan(s,gpu,new Session(),true),"extraMissing");
+                s.Saved["Warp"]="0";s.Saved["Reconstruct"]="0";
             }
             s.Saved["Upscaler"]="fsr";s.Saved["Reflex"]="off";
             var amd=new Gpu{Vendor=0x1002,Name="Radeon",Supported=true,Shader=0x66,Id="9"};
@@ -133,6 +154,17 @@ namespace Chaser
                     plan["LARP_FSR_PATH"]!=null && plan["LARP_DLSS_PRESET"]==null && plan["LARP_REFLEX"]=="off" &&
                     (mode=="fsr")== (plan["LARP_FRAME_GENERATOR"]=="fsr") && (mode=="xess")== (plan["LARP_XESS_FG"]=="2"),
                     "cross-vendor plan "+mode);
+            }
+            var arc=new Gpu{Vendor=0x8086,Name="Intel Arc",Supported=true,Shader=0x66,Id="11"};
+            foreach(string mode in new[]{"xess3","xess4"})
+            {
+                s.Saved["Generation"]=mode;
+                var env=Runtime.Plan(s,arc,new Session(),true).EnvironmentVariables;
+                Check(env["LARP_XESS_FG"]==mode.Substring(4) && env["LARP_REFLEX"]=="off" &&
+                    Generation.Reason(amd,s.Saved)=="fgArcOnly",mode+" Arc only");
+                var run=new Session{FgAttempt=true};
+                run.Observe("XeSS frame generation: generating shown="+mode.Substring(4));
+                Check(run.Finish(0,s.Saved,arc.Id).On("FgReported"),mode+" exact telemetry");
             }
             s.Saved["Upscaler"]="dlss";s.Saved["Generation"]="opti";
             string dir=Path.Combine(s.User,"OptiScaler");

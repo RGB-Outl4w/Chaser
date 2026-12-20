@@ -21,9 +21,9 @@ using static Chaser.Design;
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 [assembly: AssemblyTitle("Chaser")]
 [assembly: AssemblyProduct("Chaser")]
-[assembly: AssemblyVersion("1.0.4.0")]
-[assembly: AssemblyFileVersion("1.0.4.0")]
-[assembly: AssemblyInformationalVersion("1.0.4")]
+[assembly: AssemblyVersion("1.0.4.1")]
+[assembly: AssemblyFileVersion("1.0.4.1")]
+[assembly: AssemblyInformationalVersion("1.0.4.1")]
 
 namespace Chaser
 {
@@ -90,7 +90,7 @@ namespace Chaser
         readonly Grid view=Cols(230,-1);
         readonly ContentControl pane=new ContentControl{HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
         readonly DispatcherTimer tick=new DispatcherTimer(), controller=new DispatcherTimer();
-        readonly string[] pages={"Presets","Advanced","Controls","Performance","Settings"};
+        readonly string[] pages={"Presets","Advanced","Controls","Performance","Mods","Settings"};
         readonly Dictionary<string,Button> nav=new Dictionary<string,Button>();
         readonly bool quick, setup;
         TextBlock title,status,gpuName,cpuName;
@@ -253,6 +253,7 @@ namespace Chaser
             {
                 case "Advanced": pane.Content=Advanced();break;
                 case "Controls": pane.Content=Controls();break;
+                case "Mods": pane.Content=ModsPage();break;
                 case "Settings": pane.Content=Settings();break;
                 case "Performance": pane.Content=Performance();break;
                 default: pane.Content=Presets();break;

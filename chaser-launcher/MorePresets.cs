@@ -13,7 +13,7 @@ namespace Chaser
             void Offer(string key,Bag b)
             {
                 if(b==null || b.Same(draft) || Experiments.Reason(gpu,b)!="")return;
-                if(Generation.Requested(b) && !Generation.Eligible(gpu,b))return;
+                if(Generation.ExtraReason(gpu,b)!="" || (Generation.Requested(b) && !Generation.Eligible(gpu,b)))return;
                 if((!gpu.Rtx && (b["Upscaler"]=="dlss" || b["Reflex"]!="off")) ||
                    (gpu.Dxr<11 && b["Ray"]=="hardware"))return;
                 choices.Add(key,b);

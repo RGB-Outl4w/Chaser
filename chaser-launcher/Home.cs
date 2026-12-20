@@ -15,6 +15,12 @@ namespace Chaser
         string Metric(string key,string value)
         {
             if (key=="Generation" && value!="off")return T("fg."+value);
+            if(key=="WarpReach")return value+"°";
+            if(key=="KeptMips")return value+" MiB";
+            if(key=="MipBias" && (value=="auto" || value=="auto-soft" || value=="default"))return T("mip."+value);
+            if(key=="Dred" && value=="hw")return T("dredHw");
+            if((key=="DrawScale" || key=="CrowdDensity" || key=="TrafficDensity") && value!="auto")
+                return (decimal.Parse(value,System.Globalization.CultureInfo.InvariantCulture)*100).ToString("0")+" %";
             if (key=="Scale")return T("scale."+value);
             if (key=="Texture")return T("texture."+value);
             if (key=="Layout")return T("layout."+value);
@@ -78,12 +84,13 @@ namespace Chaser
             // Keep the native path uncluttered. Reuse the same verification
             // and consent flow as Advanced, including shared FSR dependencies.
             bool generated=Generation.Requested(draft);
-            if(generated || draft["Upscaler"]=="fsr")
+            bool extra=Generation.Extra(draft).Any();
+            if(generated || extra || draft["Upscaler"]=="fsr")
             {
                 string reason=generated?Generation.Reason(Gpu,draft):"";
                 var setup=Act(T(reason==""?"fgCheck":"fgRequirements"),()=>{
                     if(reason!=""){Navigate("Advanced");Tell(T("fgRequirements"),T(reason));return;}
-                    SetupGeneration(!generated);
+                    SetupGeneration(!generated && !extra);
                 });
                 setup.Height=42;
                 setup.Padding=new Thickness(13,6,13,6);

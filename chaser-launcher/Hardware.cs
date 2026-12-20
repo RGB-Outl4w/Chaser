@@ -137,11 +137,15 @@ namespace Chaser
             var next=profile.Copy();
             if(gpu.Dxr<11)next["Ray"]="off";
             if(Experiments.GpuReason(gpu,next)!="")next["GpuTrial"]="off";
+            if(!gpu.Rtx)next["Warp"]="0";
+            if(!gpu.Rtx || gpu.Dxr<11)next["Reconstruct"]="0";
+            if(Generation.Dlss(next) && Generation.Id(next)>=5 && !Generation.Multi(gpu))next["Generation"]="off";
+            if(Generation.Id(next)>=7 && !Generation.Arc(gpu))next["Generation"]="off";
             if(!gpu.Rtx)
             {
                 next["Reflex"]="off";
                 if(next["Upscaler"]=="dlss")next["Upscaler"]="off";
-                if(next["Upscaler"]=="off" || next["Generation"]=="2x" || next["Generation"]=="opti")
+                if(next["Upscaler"]=="off" || Generation.Dlss(next) || next["Generation"]=="opti")
                     next["Generation"]="off";
             }
             return next;

@@ -170,7 +170,7 @@ namespace Chaser
         bool Confirm(string heading,string body,string yes)
         {
 #if TESTS
-            if(testRoute && store.Saved.Get("Generation")=="2x" &&
+            if(testRoute && Generation.Dlss(store.Saved) &&
                 (heading==T("customHardware") || body==T("fgWarning")))return true;
 #endif
             return Dialog(heading,body,yes);

@@ -39,7 +39,7 @@ namespace Chaser
             new Option("screen","Nits","auto|400|600|800|1000|1200|1500|2000|4000","LARP_HDR_MAX_NITS"),
             new Option("image","Upscaler","dlss|off|fsr","LARP_UPSCALER"),
             new Option("image","Scale","quality|balanced|ultra|native|performance"),
-            new Option("image","Model","M|K","LARP_DLSS_PRESET"),
+            new Option("image","Model","M|K|L","LARP_DLSS_PRESET"),
             new Option("image","Ray","hardware|off","LARP_RT"),
             new Option("image","Texture","0|1|2","LARP_TEXTURE_DETAIL"),
             new Option("image","Sharpen","auto|0|0.1|0.2|0.3|0.4|0.5|0.6|0.7|0.8|0.9|1","LARP_SHARPENING"),
@@ -57,7 +57,23 @@ namespace Chaser
             new Option("lab","Adaptive","off|observe|assist"),
             new Option("lab","GpuTrial","off|compact|indirect|rtguard|dxcache"),
             new Option("lab","Panel","0|1"),
-            new Option("lab","Generation","off|2x|fsr|xess|opti"),
+            new Option("lab","Generation","off|2x|fsr|xess|opti|3x|4x|xess3|xess4"),
+            new Option("lab","Warp","0|1"),
+            new Option("lab","WarpReach","1.9|1.0|1.5|2.5|3.0|4.0"),
+            new Option("lab","Reconstruct","0|1"),
+            new Option("world","DrawScale","auto|0.25|0.5|0.75|0.9|1.0|1.25|1.5","LARP_DRAW_SCALE"),
+            new Option("world","CrowdDensity","auto|0.0|0.25|0.5|0.75|0.9|1.0|1.25|1.5","LARP_CROWD_DENSITY"),
+            new Option("world","TrafficDensity","auto|0.0|0.25|0.5|0.75|0.9|1.0|1.25|1.5","LARP_TRAFFIC_DENSITY"),
+            new Option("world","WeatherFix","0|1"),
+            new Option("world","RainFix","0|1"),
+            new Option("world","FirstPerson","auto|1|0","LARP_FIRST_PERSON"),
+            new Option("world","AimVignette","auto|1|0","LARP_AIM_VIGNETTE"),
+            new Option("world","DarkEdges","auto|1|0","LARP_DARK_EDGES"),
+            new Option("tuning","MipBias","default|auto-soft|auto|-0.5|0.5"),
+            new Option("tuning","KeptMips","64|0|32|128|256"),
+            new Option("tuning","AsyncCompute","auto|1|0","LARP_ASYNC_COMPUTE"),
+            new Option("tuning","Subrender","auto|5|6|7|8","LARP_SUBRENDER_WORKERS"),
+            new Option("lab","Dred","0|hw|1"),
             new Option("lab","FullPrecompile","0|1"),
             new Option("lab","DecodeRam","auto|repeat|0"),
             new Option("lab","LeanPreload","0|1|recent|adaptive|predictive"),
@@ -126,6 +142,9 @@ namespace Chaser
         }
         public static string[] Keys(string s) => s.Split(',').Select(t => t.Trim()).ToArray();
 
+        public static bool Nonstandard(Bag b)=>Options.Any(o=>
+            (o.Group=="world" || o.Key=="MipBias" || o.Key=="KeptMips" || o.Key=="AsyncCompute" ||
+             o.Key=="Subrender" || o.Key=="Dred") && b.Get(o.Key,o.Values[0])!=o.Values[0]);
         public static Bag Defaults()
         {
             var b = new Bag();

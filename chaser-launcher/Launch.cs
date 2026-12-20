@@ -129,7 +129,7 @@ namespace Chaser
                 return T("customExplain");
             return "";
         }
-        async Task Launch()
+        async Task Launch(bool withMods=false)
         {
             if(building!=null){building.Cancel();return;}
             if(playing){ReturnGame();return;}
@@ -146,6 +146,7 @@ namespace Chaser
             if(!NoOtherGame())return;
             if(Dirty && !Confirm(T("savePlay"),Changes(store.Saved,draft),T("savePlay")))return;
             busy=true;Status();
+            ModSelection selection=null;
             string time=DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff",System.Globalization.CultureInfo.InvariantCulture);
             try
             {
@@ -170,6 +171,11 @@ namespace Chaser
                 string hardwareNotice=HardwareNotice(prepared);
                 if(hardwareNotice!="" && !Confirm(T("customHardware"),hardwareNotice,T("continue")))return;
                 if(failure!="" && !Confirm(T("recovery"),T(failure)+"\n\n"+T("tryAgainHint"),T("retry")))return;
+                if(withMods && prepared["Generation"]=="opti"){Tell(T("Mods"),T("modsOpti"));return;}
+                string extraReason=Generation.ExtraReason(Gpu,prepared);
+                if(extraReason!=""){Navigate("Advanced");Tell(T("extraSetup"),T(extraReason));return;}
+                var extra=await Task.Run(()=>Generation.Extra(prepared).FirstOrDefault(c=>!c.Verified(store.User)));
+                if(extra!=null){Navigate("Advanced");Tell(T("extraSetup"),T("fgNeed",extra.Version)+"\n"+T("extraMissing"));return;}
                 if(prepared["Upscaler"]=="fsr" && !await Task.Run(()=>Generation.Amd.Verified(store.User)))
                 {
                     Navigate("Advanced");Tell(T("value.fsr"),T("fsrMissing"));return;
@@ -182,10 +188,16 @@ namespace Chaser
                     approved=reason=="" && missing==null;
                     string notice=approved ? T("fgWarning") : (reason!="" ? T(reason) : T("fgNeed",missing.Version))+"\n\n"+T("fgMissing");
                     if(approved && prepared["Generation"]=="opti")notice+="\n\n"+T("fgThirdParty");
-                    if(approved && prepared["Generation"]=="xess")notice+="\n\n"+T("fgXeLL");
+                    if(approved && Generation.Xe(Generation.Id(prepared)))notice+="\n\n"+T("fgXeLL");
                     if(!Confirm(Metric("Generation",prepared["Generation"]),notice,T(approved?"continue":"fgNative")))return;
                 }
                 if(!NoOtherGame())return;
+                if(withMods)
+                {
+                    try{selection=await Task.Run(()=>new ModSelection(store.User));}
+                    catch(Exception){Tell(T("Mods"),T("modsInvalid"));return;}
+                    if(!Confirm(T("modsPlay"),T("modsTrust")+"\n\n"+selection.Summary,T("modsRun")))return;
+                }
                 if(Dirty)store.Save(prepared);
                 undo=null;
                 await Task.Run(()=>{
@@ -198,6 +210,7 @@ namespace Chaser
                 });
                 metrics=new Session();
                 var plan=await Task.Run(()=>Runtime.Plan(store,Gpu,metrics,true,approved));
+                if(selection!=null){selection.Apply(plan);metrics.Mods=true;}
                 ConfigureCheck(plan);
                 new Bag {["Profile"]=store.ProfileId,["Layout"]=prepared["Layout"]}.Save(store.Pending);
                 game=Runtime.Start(plan,metrics);
@@ -215,7 +228,7 @@ namespace Chaser
                     if(Session.Confirmed(row))store.RecordGood();
                     else if(row.On("Unverified") || row.On("Fallback") || row.On("ModeUnknown") || row.On("Incomplete"))
                         statusOverride=T(row.On("Unverified")?"notEvaluated":row.On("Fallback")?"fallbackStatus":"modePending");
-                    try { await Task.Run(()=>Runtime.Learn(store,metrics)); }
+                    try { if(!withMods)await Task.Run(()=>Runtime.Learn(store,metrics)); }
                     catch(Exception) {statusOverride=T("historyWarning");}
                 }
                 File.Delete(store.Pending);
@@ -237,6 +250,7 @@ namespace Chaser
             }
             finally
             {
+                selection?.Dispose();
                 playing=false;busy=false;
                 if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;
                 Render(true);

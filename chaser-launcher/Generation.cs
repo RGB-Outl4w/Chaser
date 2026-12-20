@@ -82,7 +82,7 @@ namespace Chaser
     internal static class Generation
     {
         // Stable profile and numeric history IDs. 1.0.2 used "2x" for NVIDIA.
-        public static readonly string[] Modes={"off","2x","fsr","xess","opti"};
+        public static readonly string[] Modes={"off","2x","fsr","xess","opti","3x","4x","xess3","xess4"};
         public static int Id(Bag b)=>Array.IndexOf(Modes,b.Get("Generation","off"));
         public static bool Requested(Bag b)=>Id(b)>0;
         static readonly Component Nvidia=new Component("Streamline","Streamline 2.14.16",
@@ -106,13 +106,40 @@ namespace Chaser
         static readonly Component Opti=new Component("OptiScaler","OptiScaler 0.9.5",
             "https://github.com/optiscaler/OptiScaler/releases/tag/v0.9.5","OptiScaler.dll",
             new[]{"OptiScaler.dll","E2300905B2B7E6E14C8C4B02C0C555C4582FAFC92A2E36E117CE027B7E259D59"});
+        // Runtime pins from VODKA da4549a, launcher/src-tauri/src/runtimes.rs.
+        static readonly Component Latewarp=new Component("Latewarp","NVIDIA Reflex 2 Frame Warp 310.7",
+            "https://github.com/skuza-oss/vodka-runtimes/releases/tag/latewarp-310.7","nvngx_latewarp.dll",
+            new[]{"nvngx_latewarp.dll","4CD075C1602458F731480DB39C8C84965FB15C36E77C5ECC3304A6C199A893D2"});
+        static readonly Component Reconstruction=new Component("RayReconstruction","DLSS Ray Reconstruction 310.9.16",
+            "https://github.com/NVIDIA/DLSS/blob/9981c6350dc58c0ce21f024fd65e31e851c31689/lib/Windows_x86_64/rel/nvngx_dlssd.dll","nvngx_dlssd.dll",
+            new[]{"nvngx_dlssd.dll","B49435AE346F227FEAFE7BBE937D88277EA0EE7323975EC06488F377FDB46CEE"});
+        public static IEnumerable<Component> Extra(Bag b)
+        {
+            if(b.On("Warp"))yield return Latewarp;
+            if(b.On("Reconstruct"))yield return Reconstruction;
+        }
+        public static bool Dlss(Bag b)=>Id(b)==1 || Id(b)==5 || Id(b)==6;
+        public static bool Xe(int id)=>id==3 || id==7 || id==8;
+        public static bool Arc(Gpu gpu)=>gpu!=null && gpu.Vendor==0x8086 && (gpu.Name??"").IndexOf("Arc",StringComparison.OrdinalIgnoreCase)>=0;
+        public static bool Multi(Gpu gpu)=>gpu!=null && gpu.Rtx &&
+            Regex.IsMatch(gpu.Name,@"RTX\s+50\d\d\b",RegexOptions.IgnoreCase);
+        public static string ExtraReason(Gpu gpu,Bag b)
+        {
+            if(!Extra(b).Any())return "";
+            if(gpu==null || !gpu.Rtx)return "fgRtx";
+            if(b.Get("Generation")=="opti")return "extraOpti";
+            if(b.On("Warp") && (b.Get("Upscaler")=="off" || (Requested(b) && !Dlss(b))))return "warpNeeds";
+            if(b.On("Reconstruct") && (b.Get("Upscaler")!="dlss" || b.Get("Ray")!="hardware" || gpu.Dxr<11))return "rrNeeds";
+            return "";
+        }
         public static IEnumerable<Component> Required(Bag b)
         {
             string mode=b.Get("Generation");
             if(b.Get("Upscaler")=="fsr" || mode=="fsr" || mode=="opti")yield return Amd;
-            if(mode=="2x")yield return Nvidia;
-            if(mode=="xess")yield return Intel;
+            if(Dlss(b))yield return Nvidia;
+            if(Xe(Id(b)))yield return Intel;
             if(mode=="opti")yield return Opti;
+            foreach(var item in Extra(b))yield return item;
         }
 
         public static bool OlderRtx(Gpu gpu)=>gpu!=null && gpu.Rtx &&
@@ -121,7 +148,9 @@ namespace Chaser
         {
             if(!Requested(b))return "fgDisabled";
             if(gpu==null || !gpu.Supported || gpu.Shader<0x66)return "noDevice";
-            bool dlssOnly=b.Get("Generation")=="2x" || b.Get("Generation")=="opti";
+            if(Id(b)>=7 && !Arc(gpu))return "fgArcOnly";
+            if(Dlss(b) && Id(b)>=5 && !Multi(gpu))return "fgMultiOnly";
+            bool dlssOnly=Dlss(b) || b.Get("Generation")=="opti";
             if(dlssOnly && !gpu.Rtx)return "fgRtx";
             if(Id(b)==1 && !Regex.IsMatch(gpu.Name,@"RTX\s+(40|50)\d\d\b",RegexOptions.IgnoreCase))return "fgNvidiaOnly";
             if(dlssOnly && b.Get("Upscaler")!="dlss")return "requiresDlss";
@@ -131,7 +160,7 @@ namespace Chaser
             if(b.Get("Cap")!="30")return "fgCap";
             if(b.On("Hdr"))return "fgHdr";
             if(b.On("Vsync"))return "fgSync";
-            if(Id(b)==1 && b.Get("Reflex")=="off")return "fgReflex";
+            if(Dlss(b) && b.Get("Reflex")=="off")return "fgReflex";
             return "";
         }
         public static Bag Compatible(Gpu gpu,Bag b)
@@ -139,7 +168,7 @@ namespace Chaser
             var next=b.Copy();
             if(gpu.Rtx)
             {
-                if(b.Get("Upscaler")=="off" || Id(b)==1 || Id(b)==4)next["Upscaler"]="dlss";
+                if(b.Get("Upscaler")=="off" || Dlss(b) || Id(b)==4)next["Upscaler"]="dlss";
             }
             else
             {
@@ -150,7 +179,7 @@ namespace Chaser
             next["Cap"]="30";next["Hdr"]="0";next["Vsync"]="0";
             if(next.Get("Adaptive")=="assist")next["Adaptive"]="off";
             if(Experiments.NeedsNative(next) || Experiments.GpuReason(gpu,next)!="")next["GpuTrial"]="off";
-            if(Id(b)==1 && b.Get("Reflex")=="off")next["Reflex"]="on";
+            if(Dlss(b) && b.Get("Reflex")=="off")next["Reflex"]="on";
             return next;
         }
         public static bool Eligible(Gpu gpu,Bag b)=>Reason(gpu,b)=="";

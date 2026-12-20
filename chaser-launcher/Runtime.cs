@@ -94,8 +94,8 @@ namespace Chaser
                 session.FgAttempt=true;
                 switch(b.Get("Generation"))
                 {
-                    case "2x":
-                        e["LARP_FRAME_GENERATION"]="2";
+                    case "2x":case "3x":case "4x":
+                        e["LARP_FRAME_GENERATION"]=b["Generation"].Substring(0,1);
                         e["LARP_FRAME_GENERATOR"]="dlss";
                         e["LARP_STREAMLINE_DIR"]=Path.Combine(store.User,"Streamline");
                         break;
@@ -104,9 +104,9 @@ namespace Chaser
                         e["LARP_FRAME_GENERATOR"]="fsr";
                         e["LARP_FSR_PATH"]=Path.Combine(store.User,"FSR");
                         break;
-                    case "xess":
+                    case "xess":case "xess3":case "xess4":
                         e["LARP_REFLEX"]="off"; // XeLL controls latency during XeFG.
-                        e["LARP_XESS_FG"]="2";
+                        e["LARP_XESS_FG"]=b["Generation"]=="xess"?"2":b["Generation"].Substring(4);
                         e["LARP_XESS_PATH"]=Path.Combine(store.User,"XeSS");
                         break;
                     case "opti":
@@ -115,6 +115,29 @@ namespace Chaser
                 }
             }
             e["LARP_FRAME_WARP"]="off";
+            if(execute)
+            {
+                string incompatibility=Generation.ExtraReason(gpu,b);
+                if(incompatibility!="")throw new InvalidDataException(incompatibility);
+                foreach(var component in Generation.Extra(b))
+                    if(!component.Verified(store.User))throw new InvalidDataException("extraMissing");
+                if(b.On("Warp"))
+                {
+                    e["LARP_FRAME_WARP"]="on";
+                    e["LARP_LATEWARP_PATH"]=Path.Combine(store.User,"Latewarp");
+                    e["LARP_FRAME_WARP_MAX_DEG"]=b["WarpReach"];
+                    if(session.FgAttempt && Generation.Dlss(b))e["LARP_FRAME_WARP_WITH_FG"]="1";
+                }
+                if(b.On("Reconstruct"))
+                {
+                    e["LARP_RR"]="on";
+                    e["CHASER_RR_PATH"]=Path.Combine(store.User,"RayReconstruction");
+                }
+                if(b["MipBias"]!="default")e["LARP_MIP_BIAS"]=b["MipBias"];
+                if(b.On("WeatherFix"))e["LARP_WEATHER_FIX"]="1";
+                if(b.On("RainFix"))e["LARP_RAIN_FIX"]="1";
+                if(b["Dred"]!="0")e["LARP_D3D12_DRED"]=b["Dred"];
+            }
             if (b.On("Panel")) e["LARP_OVERLAY_THEME"]="chaser";
             e["LARP_LAZY_PIPELINES"]=execute && b.On("FullPrecompile") ? "0" : "1";
             string retention=b.Get("LeanPreload");
@@ -125,7 +148,7 @@ namespace Chaser
             e["LARP_WAIT_PIPELINES"]="1";
             e["LARP_QUAD_VARIANT_WAIT"]="1";
             e["LARP_HITCH_MS"]="45";
-            e["LARP_KEPT_MIPS_MB"]="64";
+            e["LARP_KEPT_MIPS_MB"]=b["KeptMips"];
             e["LARP_ARENA_KEEP"]="64";
             e["LARP_HEAP_DIRECT"]="0";
             e["LARP_SEND_AS_PREPARED_MIN_WEIGHT"]="256";

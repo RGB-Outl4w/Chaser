@@ -45,7 +45,8 @@ namespace Chaser
             "Vendor","DeviceId","VramMiB","Driver","MinFreeRam","MinFreeCommit","NvHeap","FsrRequested","FsrEvaluated",
             "P95Us","Over100","Over250","Longest40","GpuTrial","TrialSeen","Assist","AssistCode","CachePasses","CacheWorkerMs",
             "AssistResult","AssistDemand","AssistWorkerUs","VectorReverb","ReverbMode","Queries","QueryServed","PresentError",
-            "PeakWorkingSetMiB","DecodeCacheOff","TextureLevel","DecodeRepeat","LeanPreload","WarmBurst","SplitLighting","CatchUp" };
+            "PeakWorkingSetMiB","DecodeCacheOff","TextureLevel","DecodeRepeat","LeanPreload","WarmBurst","SplitLighting","CatchUp",
+            "Warp","WarpSeen","Reconstruct","RrSeen","Tuned","Mods","ModsLoaded","ModsFailed" };
         public static readonly string[] Failures = { "", "gpuLost","outOfMemory","shaderFailure","wrongGpu","wrongScale","unclean","noWindow","noDlss","hostFailure","badGame","fsrFailure" };
         static int Num(Match m,int index) => int.Parse(m.Groups[index].Value,CultureInfo.InvariantCulture);
         public void Fail(string cause) { if (FirstFailure=="") FirstFailure=cause; }
@@ -70,7 +71,9 @@ namespace Chaser
             }
         }
         int removalReason, presentError;
-        public bool FgAttempt;
+        public bool FgAttempt, Mods;
+        bool warpSeen,rrSeen;
+        int modsLoaded,modsFailed;
         int fgEvidence;
         bool fsrEvaluated;
         public static readonly string[] Stages={"starting","index","device","priority","warm","ready","done","history","bind","drain","finish","playing","closing"};
@@ -146,12 +149,23 @@ namespace Chaser
                     if(lost.Success && int.TryParse(lost.Groups[1].Value,NumberStyles.HexNumber,CultureInfo.InvariantCulture,out presentError))
                         Fail("gpuLost");
                 }
+                if(line.Contains("frame warp (Reflex 2): telemetry"))warpSeen=true;
+                if(line.Contains("Ray Reconstruction: first frame evaluated"))rrSeen=true;
+                if(Mods && line.Contains("mod loaded") && line.Contains("mod_name="))modsLoaded++;
+                if(Mods && line.Contains("mod failed to load") && line.Contains("mod_name="))modsFailed++;
                 if(line.Contains("frame generation:"))
                 {
-                    if(line.Contains("DLSS frame generation: running") && Regex.IsMatch(line,@"\bpresented_each=2\b") &&
-                        Regex.IsMatch(line,@"\bstatus=0x0\b"))fgEvidence=1;
+                    if(line.Contains("DLSS frame generation: running") && Regex.IsMatch(line,@"\bstatus=0x0\b"))
+                    {
+                        var count=Regex.Match(line,@"\bpresented_each=([234])\b");
+                        if(count.Success)fgEvidence=count.Groups[1].Value=="2"?1:count.Groups[1].Value=="3"?5:6;
+                    }
                     else if(line.Contains("FSR frame generation: first dispatch submitted"))fgEvidence=2;
-                    else if(line.Contains("XeSS frame generation: generating ") && Regex.IsMatch(line,@"\bshown=2\b"))fgEvidence=3;
+                    else if(line.Contains("XeSS frame generation: generating ") && !line.Contains("generating failed"))
+                    {
+                        var count=Regex.Match(line,@"\bshown=([234])\b");
+                        if(count.Success)fgEvidence=count.Groups[1].Value=="2"?3:count.Groups[1].Value=="3"?7:8;
+                    }
                 }
                 else if(line.Contains("Chaser OptiScaler 0.9.5 loaded"))fgEvidence=4;
                 if (line.Contains("E_OUTOFMEMORY") || line.Contains("0x8007000E")) Fail("outOfMemory");
@@ -350,8 +364,8 @@ namespace Chaser
             int fg=Generation.Id(profile);
             // A submitted FSR dispatch or an SDK report is evidence for its own
             // backend only. Loading OptiScaler alone cannot prove interpolation.
-            bool reported=fg>0 && fg<=3 && fgEvidence==fg;
-            string requested=fg==3 && FgAttempt ? "off" : profile.Get("Reflex","off");
+            bool reported=fg>0 && fg!=4 && fgEvidence==fg;
+            string requested=Generation.Xe(fg) && FgAttempt ? "off" : profile.Get("Reflex","off");
             bool unknown=(profile.On("Hdr") && hdrMode==0) || (requested!="off" && reflexMode==0) ||
                 (fg>0 && FgAttempt && !reported);
             bool fallback=(fg>0 && !FgAttempt) || (profile.On("Hdr") && hdrMode>=2) ||
@@ -361,6 +375,7 @@ namespace Chaser
             int trial=Experiments.Id(profile);
             bool assist=profile.Get("Adaptive")=="assist";
             bool reverb=profile.On("VectorReverb"),queries=profile.On("Queries");
+            unknown|=(profile.On("Warp") && !warpSeen) || (profile.On("Reconstruct") && !rrSeen);
             unknown|=(reverb && (reverbMode==0 || reverbMode==3)) || (queries && !queryServed);
             fallback|=reverb && reverbMode==2;
             bool seen=trial>0 && observedTrial==trial;
@@ -378,7 +393,7 @@ namespace Chaser
                 hdrMode,reflexMode,warmMs,observedFrames,observedFrames>0 && !partial?observedNs/observedFrames:0,
                 partial?1:0,fallback?1:0,unknown?1:0,removalReason,fg>0?1:0,reported?1:0,
                 fg,FgAttempt?1:0,fg==4 && fgEvidence==4?1:0,Array.IndexOf(Stages,Stage),profile.On("FullPrecompile")?1:0,
-                profile.Get("Model")=="K"?1:0,profile.Get("Ray")=="hardware"?1:0,10400,
+                profile.Get("Model")=="K"?1:0,profile.Get("Ray")=="hardware"?1:0,10401,
                 gpu?.Vendor??0,gpu?.Device??0,(gpu?.Vram??0)/Space.MiB,driver,
                 minRam==long.MaxValue?-1:minRam,minCommit==long.MaxValue?-1:minCommit,heap=="nvActive"?1:heap=="nvMissing"?2:0,
                 fsr?1:0,fsrEvaluated?1:0,Percentile(95),over100,over250,maxLateRun,trial,seen?1:0,
@@ -387,7 +402,9 @@ namespace Chaser
                 reverb?1:0,reverb?reverbMode:0,queries?1:0,queries && queryServed?1:0,presentError,
                 peakWorkingSet,profile.Get("DecodeRam")=="0"?1:0,profile.Number("Texture"),profile.Get("DecodeRam")=="repeat"?1:0,
                 !profile.On("FullPrecompile")?0:profile.Get("LeanPreload")=="predictive"?4:profile.Get("LeanPreload")=="adaptive"?3:profile.Get("LeanPreload")=="recent"?2:profile.On("LeanPreload")?1:0,
-                profile.On("FullPrecompile") && profile.Get("Workers")=="warm"?1:0,profile.On("SplitLighting")?1:0,profile.On("CatchUp")?1:0};
+                profile.On("FullPrecompile") && profile.Get("Workers")=="warm"?1:0,profile.On("SplitLighting")?1:0,profile.On("CatchUp")?1:0,
+                profile.On("Warp")?1:0,warpSeen?1:0,profile.On("Reconstruct")?1:0,rrSeen?1:0,
+                Profiles.Nonstandard(profile)?1:0,Mods?1:0,modsLoaded,modsFailed};
             var b=new Bag();
             for(int i=0;i<Fields.Length;i++) b[Fields[i]]=values[i].ToString(CultureInfo.InvariantCulture);
             return b;
@@ -395,7 +412,8 @@ namespace Chaser
         public static bool Confirmed(Bag row) =>
             row.On("Clean") && !row.On("FgRequested") && !row.On("FsrRequested") && !row.On("Unverified") && !row.On("Fallback") &&
             !row.On("ModeUnknown") && !row.On("Incomplete") && !row.On("Assist") && row.Number("GpuTrial")==0 &&
-            !row.On("VectorReverb") && !row.On("Queries") && !row.On("DecodeCacheOff") && !row.On("DecodeRepeat") && row.Number("LeanPreload")==0 && !row.On("WarmBurst") && !row.On("SplitLighting") && !row.On("CatchUp");
+            !row.On("VectorReverb") && !row.On("Queries") && !row.On("DecodeCacheOff") && !row.On("DecodeRepeat") && row.Number("LeanPreload")==0 && !row.On("WarmBurst") && !row.On("SplitLighting") && !row.On("CatchUp") &&
+            !row.On("Warp") && !row.On("Reconstruct") && !row.On("Tuned") && !row.On("Mods");
         public static Bag Numeric(Bag source)
         {
             var b=new Bag();

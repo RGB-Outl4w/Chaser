@@ -120,7 +120,7 @@ namespace Chaser
                 if(pressure)session.Pressure++;
                 if(!crash){session.Observe("title: ending (suspended)");session.Observe("title: save store idle");}
                 var row=session.Finish(crash?1:0,b,gpu.Id,gpu);
-                Check(row.Number("AssistCode")==1 && row.Number("Build")==10400 &&
+                Check(row.Number("AssistCode")==1 && row.Number("Build")==10401 &&
                     row.On("Assist") && !Session.Confirmed(row),"experimental mode protects recovery");
                 session.Assist.Save();
                 return e["CHASER_ASSIST_KEY"];

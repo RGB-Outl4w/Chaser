@@ -17,13 +17,13 @@ namespace Chaser
         FrameworkElement GenerationHelp()
         {
             string reason=Generation.Reason(Gpu,draft);
-            if(reason=="fgRtx" || reason=="fgNvidiaOnly" || reason=="noDevice")
+            if(reason=="fgRtx" || reason=="fgNvidiaOnly" || reason=="fgMultiOnly" || reason=="fgArcOnly" || reason=="noDevice")
                 return Line(T("fgRequirements"),T(reason),Text(T("unavailable"),14,Amber,true,true));
             if(reason!="")
                 return Line(T("fgRequirements"),T(reason),Act(T("fgAdjust"),()=>
                     Preview(Generation.Compatible(Gpu,draft),T("fgAdjust"),T("fgAdjustHint"))));
             string hint=string.Join(" + ",Generation.Required(draft).Select(c=>c.Version));
-            if(draft["Generation"]=="xess")hint+="\n"+T("fgXeLL");
+            if(Generation.Xe(Generation.Id(draft)))hint+="\n"+T("fgXeLL");
             if(draft["Generation"]=="opti")hint+="\n"+T("fgThirdParty");
             return Line(T("fgRequirements"),hint,Act(T("fgCheck"),()=>SetupGeneration(false)));
         }
