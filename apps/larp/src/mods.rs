@@ -259,14 +259,29 @@ fn unlisted_resolution() -> Option<(u32, u32)> {
     (!larp_game::settings::title_lists(w, h)).then_some((w, h))
 }
 
-/// Loads the `.dll` and `.asi` mods ([`mod_dirs`], [`load_folders`]), unless
-/// `LARP_NO_MODS=1`.
-pub fn load_mods() {
-    if std::env::var("LARP_NO_MODS").is_ok_and(|v| v.trim() == "1") {
-        tracing::info!("mods: off (LARP_NO_MODS=1)");
-        return;
+// Chaser passes the exact names confirmed in the launcher. Never merge this
+// list with folders beside the executable, even when a selection is invalid.
+fn selected(dir: &Path, names: &str) -> Option<Vec<PathBuf>> {
+    if !dir.is_absolute() || names.is_empty() {
+        return None;
     }
-    let folders: Vec<Vec<PathBuf>> = mod_dirs()
+    names.split('|').map(|name| {
+        let file = Path::new(name);
+        if name.contains(['/', '\\', ':']) || !(has_ext(file, "dll") || has_ext(file, "asi")) {
+            return None;
+        }
+        Some(dir.join(file))
+    }).collect()
+}
+
+fn folders() -> Vec<Vec<PathBuf>> {
+    if let Some(selection) = std::env::var_os("CHASER_MOD_FILES") {
+        return std::env::var_os("LARP_MODS_DIR")
+            .and_then(|dir| selected(Path::new(&dir), selection.to_str()?))
+            .into_iter()
+            .collect();
+    }
+    mod_dirs()
         .iter()
         .filter_map(|dir| std::fs::read_dir(dir).ok())
         .map(|entries| {
@@ -276,7 +291,17 @@ pub fn load_mods() {
                 .filter(|p| p.is_file() && (has_ext(p, "dll") || has_ext(p, "asi")))
                 .collect()
         })
-        .collect();
+        .collect()
+}
+
+/// Loads the `.dll` and `.asi` mods ([`mod_dirs`], [`load_folders`]), unless
+/// `LARP_NO_MODS=1`.
+pub fn load_mods() {
+    if std::env::var("LARP_NO_MODS").is_ok_and(|v| v.trim() == "1") {
+        tracing::info!("mods: off (LARP_NO_MODS=1)");
+        return;
+    }
+    let folders = folders();
     load_folders(folders, load_library, |event| match event {
         ModEvent::Loaded(dll) => {
             let name = file_stem(&dll);
@@ -311,6 +336,59 @@ mod tests {
             |e| events.push(e),
         );
         events
+    }
+
+    // A separate test process owns its environment and loaded modules.
+    #[cfg(windows)]
+    #[test]
+    fn managed_native_smoke() {
+        use std::process::Command;
+        if std::env::var_os("CHASER_TEST_MOD_CHILD").is_some() {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn GetModuleHandleW(name: *const u16) -> *mut std::ffi::c_void;
+            }
+            let loaded = |name: &str| {
+                let wide: Vec<_> = name.encode_utf16().chain(std::iter::once(0)).collect();
+                // SAFETY: wide is NUL terminated and alive for this call.
+                !unsafe { GetModuleHandleW(wide.as_ptr()) }.is_null()
+            };
+            super::load_mods();
+            let enabled = std::env::var("LARP_NO_MODS").unwrap() == "0";
+            assert_eq!(loaded("ChaserTestOne.dll"), enabled);
+            assert_eq!(loaded("ChaserTestTwo.asi"), enabled);
+            assert!(!loaded("ChaserTestOther.dll"));
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("chaser-test-plugins-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let source = root.join("fixture.rs");
+        std::fs::write(&source, "#[no_mangle] pub extern \"C\" fn fixture() {}").unwrap();
+        let dll = root.join("ChaserTestOne.dll");
+        assert!(Command::new("rustc").current_dir(&root).args(["--crate-type=cdylib", "fixture.rs", "-o"])
+            .arg(&dll).status().unwrap().success());
+        for name in ["ChaserTestTwo.asi", "ChaserTestOther.dll"] {
+            std::fs::copy(&dll, root.join(name)).unwrap();
+        }
+        for off in ["1", "0"] {
+            assert!(Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "mods::tests::managed_native_smoke", "--nocapture"])
+                .env("CHASER_TEST_MOD_CHILD", "1")
+                .env("LARP_NO_MODS", off)
+                .env("LARP_MODS_DIR", &root)
+                .env("CHASER_MOD_FILES", "ChaserTestOne.dll|ChaserTestTwo.asi")
+                .status().unwrap().success());
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn managed_selection_is_exclusive_and_rejects_paths() {
+        let dir = std::env::temp_dir();
+        assert_eq!(super::selected(&dir, "A.DLL|B.asi").unwrap(), [dir.join("A.DLL"), dir.join("B.asi")]);
+        for bad in ["", "../a.dll", r"..\a.dll", "C:a.dll", "a.dll|", "a.txt", "a.dll:stream.dll"] {
+            assert!(super::selected(&dir, bad).is_none());
+        }
     }
 
     #[test]

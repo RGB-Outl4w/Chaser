@@ -120,7 +120,7 @@ pub fn init_from_env() {
     });
 }
 
-/// Selected only by the manual frame_warp entry in settings.ini.
+/// Selected by frame_warp in settings.ini or by the launcher override.
 pub fn set_mode(mode: Mode) {
     init_from_env();
     let prev = MODE.swap(mode as u8, Ordering::AcqRel);

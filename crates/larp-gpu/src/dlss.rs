@@ -812,6 +812,7 @@ pub fn prepare() -> Result<String, String> {
     }
     for extra in [
         std::env::var("LARP_LATEWARP_PATH").ok(),
+        std::env::var("CHASER_RR_PATH").ok(),
         std::env::var("LARP_STREAMLINE_DIR").ok(),
         crate::framewarp::latewarp_search_dir(),
     ]
@@ -872,7 +873,9 @@ pub fn prepare() -> Result<String, String> {
     let old_driver = map.get_i32(c"SuperSampling.NeedsUpdatedDriver");
     let init_result = map.get_i32(c"SuperSampling.FeatureInitResult");
     let rr_capable = map.get_i32(c"SuperSamplingDenoising.Available") == Some(1);
-    let rr_available = rr_capable && rr_runtime_present(model.as_deref());
+    let rr_available = rr_capable
+        && (rr_runtime_present(model.as_deref())
+            || search_dirs.iter().any(|dir| std::path::Path::new(dir).join("nvngx_dlssd.dll").is_file()));
     // SAFETY: a map from `get_capability`, which the caller destroys.
     unsafe { destroy(caps) };
     if old_driver.is_some_and(|v| v != 0) {

@@ -523,7 +523,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::FrameWarp,
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,
-        env: None,
+        env: Some("LARP_FRAME_WARP"),
     },
     Setting {
         key: "texture_detail",

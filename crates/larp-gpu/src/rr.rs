@@ -392,7 +392,9 @@ pub(crate) fn took(by_rr: bool) {
 
 pub(crate) fn eval_succeeded() {
     FAILED_IN_A_ROW.store(0, Relaxed);
-    USED.fetch_add(1, Relaxed);
+    if USED.fetch_add(1, Relaxed) == 0 {
+        tracing::info!("Ray Reconstruction: first frame evaluated");
+    }
 }
 
 pub(crate) fn creation_failed() {

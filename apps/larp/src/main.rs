@@ -16,6 +16,7 @@ mod run;
 mod shader;
 mod subrender;
 mod translate;
+mod rain;
 mod weather;
 
 use std::path::PathBuf;

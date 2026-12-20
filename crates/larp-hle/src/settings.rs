@@ -1203,6 +1203,14 @@ mod tests {
     }
 
     #[test]
+    fn launcher_can_override_frame_warp() {
+        let def = SETTINGS.iter().find(|setting| setting.target == Target::FrameWarp).unwrap();
+        assert_eq!(def.env, Some("LARP_FRAME_WARP"));
+        assert_eq!(larp_gpu::framewarp::Mode::parse("on").unwrap() as u8, 1);
+        assert_eq!(larp_gpu::framewarp::Mode::parse("off").unwrap() as u8, 0);
+    }
+
+    #[test]
     fn ray_reconstruction_changes_live_and_saves_from_picture_menu() {
         let def = SETTINGS.iter().find(|setting| setting.target == Target::RayReconstruction).unwrap();
         let path = std::env::temp_dir().join(format!("larp-rr-menu-{}.ini", std::process::id()));
