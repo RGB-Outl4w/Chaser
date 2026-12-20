@@ -1,4 +1,4 @@
-CHASER 1.0.4 • Windows x64
+CHASER 1.0.4.1 • Windows x64
 
 Chaser is a modified VODKA compatibility layer and a separate Windows launcher.
 Chaser and VODKA are distributed under GPL-3.0-or-later. See LICENSE.txt.
@@ -48,3 +48,8 @@ git submodule update --init --recursive
 The GPLv3 license is included beside OptiScaler.dll.
 Portions of this software are copyright © 1996–2026 The FreeType Project
 (www.freetype.org). All rights reserved. See FTL.TXT.
+
+The optional Frame Warp and Ray Reconstruction libraries are imported separately
+by the player and remain subject to their respective NVIDIA terms. No community
+plugins are included. The rain fix adapts VODKA da4549a, with work by kGierek,
+Enlil and KetcappDev. See the source file apps/larp/src/rain.rs for provenance.

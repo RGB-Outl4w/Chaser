@@ -25,6 +25,12 @@ Chaser brings the interfaces that Xbox Series software expects to a Windows PC. 
 
 Chaser builds on [VODKA](https://github.com/skuza-oss/vodka). Our focus is consistent frame delivery on consumer hardware, especially where limited VRAM and first-time shader compilation interrupt play.
 
+## What changed
+
+**1.0.4 is the current download.** The launcher adds comparison profiles for DLAA, DLSS, memory use and Frame Generation, plus clearer crash reports. Full precompilation can retain fewer pipelines using recent sessions, adaptive selection or a prediction budget. The engine includes selected VODKA 0.8.0 and 0.8.1 changes. Keep your existing caches when upgrading.
+
+**1.0.4.1 is in testing.** The source tree adds a [Mods tab](chaser-launcher/README.en.md#mods), NVIDIA Reflex 2 Frame Warp, DLSS Ray Reconstruction and additional generation multipliers on supported hardware. **Advanced → World and camera** includes draw distance, pedestrians, traffic, first person and optional weather and rain fixes. The default remains 30 rendered FPS with generation off. These experiments still need gameplay comparisons.
+
 ## Compatibility today
 
 The architecture can be extended to a variety of games. **Version 1.0.x supports one tested Xbox Series build.** The loader, import mappings, shader replacements and input profiles still depend on that build. A different executable, region or update can require new engineering and testing. Chaser checks the selected installation before launch.
@@ -68,19 +74,27 @@ Start with **Balanced**. The home screen shows the output size, image mode, ray 
 
 The presets target **30 rendered FPS**. Each frame has about 33.3 ms at that rate. Scene complexity, cold caches and driver behavior can push frame times higher. Frame Generation and Frame Warp are disabled in the tested configuration. A generated frame does not advance simulation or input.
 
-- **Advanced → Experimental** offers full pipeline precompilation and 2× Frame Generation through NVIDIA DLSS, AMD FSR, Intel XeSS or OptiScaler + FSR. Both features default to Off. The Windows ZIP includes the optional libraries. Select one method and choose **Check or set up** to verify and install its files locally. See [setup and GPU requirements](chaser-launcher/README.en.md#experimental-frame-generation).
+- **Advanced → Experimental** offers full pipeline precompilation and 2× Frame Generation through NVIDIA DLSS, AMD FSR, Intel XeSS or OptiScaler + FSR. Both features default to Off. The Windows ZIP includes the four generation backends. Frame Warp and Ray Reconstruction use [separate optional downloads](chaser-launcher/README.en.md#frame-warp-and-ray-reconstruction). Select one method and choose **Check or set up** to verify and install its files locally. See [setup and GPU requirements](chaser-launcher/README.en.md#experimental-frame-generation).
 - **Advanced → Upscaler** also offers experimental AMD FSR upscaling. It can run independently of Frame Generation.
 - **Advanced** lets you preview changes, check dependencies, select an adapter and manage profiles. Keep a working profile while experimenting.
 - **Controls** supports keyboard and mouse, controller input, contextual remapping, prompt overrides and conflict warnings. The in-game control scheme must match the selected layout.
 - **Performance** shows local session results, including frame-time tails, startup, memory peaks and pipeline waits. Compare the same route with the same cache state. The first visit and a warm repeat answer different questions.
 - **F10** opens the in-game panel. The optional Chaser theme is experimental. Panel labels are currently English.
 
+### Using mods in 1.0.4.1
+
+1. Back up your saves. Open **Mods** and drop one extracted Windows x64 DLL or ASI onto the tab. Choose **Install mod** to browse instead.
+2. Enable or disable individual plugins. Choose **Update** and pick a newer file with the same name. **Restore plugin** brings back the latest backup.
+3. Select **Play with mods** and review the files for this run. Regular **Play** skips plugins. Disable OptiScaler before a modded launch.
+
+Only install trusted plugins. They run with your Windows permissions and may change saves or load other files. Compatibility with PC mods varies. The launcher manages local files and has no online mod catalog.
+
 ## Files, space and upgrades
 
 | Location | Contents | Retention |
 | --- | --- | --- |
 | `Chaser.exe`, `Engine\`, `Languages\` | Replaceable program files | Update as a set |
-| `User\` | Launcher preferences, instances, profiles, bindings and session summaries | Back up before an upgrade |
+| `User\` | Launcher preferences, instances, profiles, bindings, session summaries and optional mods | Back up before an upgrade |
 | `Storage\<id>\data\` | Local progress and per-instance settings | Keep and back up |
 | `Storage\<id>\cache\` | Decoded streaming data, shader translations, pipelines and prepared images | Reusable across compatible runs. Rebuilding can cause stutter |
 
@@ -140,6 +154,8 @@ Include the Chaser version, Windows version, GPU and driver, preset, output reso
 **[VODKA](https://github.com/skuza-oss/vodka)** is the foundation of Chaser. Thank you to **skuza and the VODKA contributors** for the codebase Chaser was built from, the Windows runtime, rendering work, tooling and the public record of fixes and experiments. Chaser is an independent fork. The [VODKA v0.7.6 README and original credits](https://github.com/skuza-oss/vodka/blob/0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc/README.md#license-and-credits) document the lineage behind this work.
 
 Selected changes from [VODKA v0.7.7 and its contributors](https://github.com/skuza-oss/vodka/releases/tag/v0.7.7) cover frame pacing, resource lifetimes, memory use, audio and shader discovery. The [v0.8.0 engine changes](https://github.com/skuza-oss/vodka/tree/7fc1ea06e380a0159d895c24743615d24f23bcdc) and [v0.8.1 launcher fixes](https://github.com/skuza-oss/vodka/tree/da4549a766325faecbd58d7c0b830b1614d2b44b) also informed Chaser's streaming, GPU scheduling, rendering and Windows DLL search changes.
+
+The optional rain fix adapts [VODKA’s implementation](https://github.com/skuza-oss/vodka/blob/da4549a766325faecbd58d7c0b830b1614d2b44b/apps/larp/src/rain.rs) by kGierek and the VODKA contributors, based on work by Enlil and KetcappDev. Chaser selects it at launch and shares the dynamic weather hook when available.
 
 Thanks to skuzadev, v8816, CHampppppppp, akaydesu, QuantumOracle, liandraraiane, Finesse9x, Htaie, PengVIn, EmanuelErnesto, faisalkindi, slashkeyvalue, silverspell03, hodenbaer, hombx, HombaGay420, iGlideForever, Vukolak, CoverRat, mirjomi, VGLALALA, andrewpozdnakov7-jpg, Kal0s-design and the contributors to Tequila, larp-more-better and LarpCity for the original fixes and investigations.
 

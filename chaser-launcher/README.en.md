@@ -1,4 +1,4 @@
-# Chaser 1.0.4 · Windows x64
+# Chaser 1.0.4.1 · Windows x64
 
 [Русская инструкция](README.ru.md) · [License](LICENSE.txt) · [Component notices](NOTICES.txt)
 
@@ -108,7 +108,7 @@ The options below are off by default in **Advanced → Experimental**. If an exp
 
 ### Experimental Frame Generation
 
-Use **Advanced → Jump to section → Experimental**. Select one 2× method. Keep the 30 FPS cap, HDR off and VSync off. **Review changes** previews compatible settings before you save them. At a 30 FPS input, motion artifacts, lag, uneven pacing and crashes are possible. Start with generation off.
+Use **Advanced → Jump to section → Experimental**. Select one method. DLSS offers 2× on RTX 40/50 and up to 4× on supported RTX 50 GPUs. XeSS offers up to 4× on supported Intel Arc GPUs. Available multipliers depend on the driver and runtime. Keep the 30 FPS cap, HDR off and VSync off. **Review changes** previews compatible settings before you save them. At a 30 FPS input, motion artifacts, lag, uneven pacing and crashes are possible. Start with generation off.
 
 | Method | Input and requirements | Version and manual import folder |
 |---|---|---|
@@ -122,6 +122,26 @@ If the chosen adapter cannot use the preset, **Advanced → Review changes** off
 Choose **Check or set up → Use included files**. The Windows ZIP includes all four options in `Components`. Review the license in the indicated subfolder. Chaser verifies the selected DLLs and copies them into `User`. OptiScaler needs two confirmations, one for FidelityFX and one for the plugin. If you built a core-only package, extract the matching official release and select the folder listed above. Existing valid Streamline installs still work. For a failed verification move the indicated component folder aside and retry. Never place optional DLLs in Engine or the game directory. Do not run OptiScaler's game installer for Chaser. Chaser supplies a restricted configuration for its plugin, keeps ordinary mods off and never combines generators.
 
 At launch, unavailable generation can be skipped explicitly. If FSR upscaling itself is missing, install FidelityFX or change Upscaler. **Performance** reports SDK signals separately from native intervals. A loaded plugin or a submitted frame cannot establish displayed cadence or latency. To return to the reference profile, disable generation and use DLSS. Hold Shift when opening Chaser to bypass direct launch.
+
+### Frame Warp and Ray Reconstruction
+
+Under **Advanced → Experimental**, turn on one option and choose **Check or set up**. These two NVIDIA libraries are separate downloads. Review the source and license before using them. Download the file, then select its containing folder in Chaser. The launcher checks the exact file hash before import and launch.
+
+- [Reflex 2 Frame Warp 310.7](https://github.com/skuza-oss/vodka-runtimes/releases/tag/latewarp-310.7) uses `nvngx_latewarp.dll`. Try RTX with DLSS or FSR upscaling, first-person view and generation off. Start at 1.9°. The effect adjusts for recent camera movement. Larger angles can smear edges. Only DLSS generation can be combined with this option.
+- [DLSS Ray Reconstruction 310.9.16](https://github.com/NVIDIA/DLSS/blob/9981c6350dc58c0ce21f024fd65e31e851c31689/lib/Windows_x86_64/rel/nvngx_dlssd.dll) uses `nvngx_dlssd.dll`. Choose DLSS and hardware ray tracing. Check reflections and shadows in motion.
+
+Turn off OptiScaler for either option. **Performance** reports whether the host observed activity on at least one frame. A verified file alone cannot confirm support.
+
+**Advanced → World and camera** includes experimental draw distance, pedestrian and vehicle density, first person, edge shading, dynamic weather and free-roam rain. Changes to density and distance can affect the scene. **Preparation and memory** includes texture bias, retained texture memory, async compute and recording threads. Keep defaults for comparisons. DRED is a separate diagnostic for graphics device loss.
+
+### Mods
+
+1. Back up your saves. Use **Mods → Install mod** or drop one extracted Windows x64 `.dll` or `.asi` onto the tab. Check the source and hash. Plugins can run arbitrary code with your permissions. File checks cannot establish trust or compatibility.
+2. **Open folder** opens `User\Mods`. Add configuration files there if the plugin requires them, then **Refresh**. The library is shared by all profiles. All top-level DLL and ASI files are enabled. **Disable** moves a file under `Disabled`. Do not put plugins in `Engine`.
+3. **Update** takes a new local file with the same name and preserves enabled state. **Remove** and **Update** keep old files under `Previous`. Use **Restore plugin** for the latest backup or manually import an older copy.
+4. Turn off OptiScaler and choose **Play with mods**. Review the list every time. A plugin host such as ViceHook may load ASI files itself. Other mod formats, archives, automatic downloads and PC mod compatibility are outside this manager’s scope.
+
+Regular **Play** and direct launch skip managed plugins. If startup fails, hold Shift while opening Chaser and try regular Play. Modded runs cannot replace your last working profile. This does not isolate saves from plugin changes.
 
 ### Troubleshooting a crash
 

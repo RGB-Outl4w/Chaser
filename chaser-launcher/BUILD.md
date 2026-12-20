@@ -1,6 +1,6 @@
-# Chaser 1.0.4 · Windows x64 build
+# Chaser 1.0.4.1 · Windows x64 build
 
-These instructions cover the 1.0.4 source tree. It includes the modified Rust workspace, native support code, the launcher, artwork, default controls, locked dependencies and build scripts. Keep the player ZIP and source archive available together. Neither needs a game installation to compile.
+These instructions cover the 1.0.4.1 source tree. It includes the modified Rust workspace, native support code, the launcher, artwork, default controls, locked dependencies and build scripts. Keep the player ZIP and source archive available together. Neither needs a game installation to compile.
 
 ## Build from the source archive
 
@@ -28,7 +28,9 @@ The command above builds a core player with manual component import. For the ful
 cargo test --locked --lib -p larp-core --features chaser-portable
 ```
 
-The optional command **Checks.exe components** takes an external test directory and an external input directory. Supply the official files described in the launcher guide under separate Streamline, FSR, XeSS and OptiScaler subdirectories of the input directory. It verifies import, hash checks, profile isolation and launch plans without changing either archive.
+The optional command **Checks.exe components** takes an external test directory and an external input directory. Supply the official files described in the launcher guide under separate Streamline, FSR, XeSS and OptiScaler subdirectories of the input directory. It verifies import, hash checks, profile isolation and launch plans without changing either archive. An optional final argument points to an external folder containing `Latewarp\nvngx_latewarp.dll` and `RayReconstruction\nvngx_dlssd.dll` for the two NVIDIA file checks. Keep these outside the repository and package.
+
+The Windows test `cargo test --locked -p larp --bin vodka --features chaser-portable mods::tests` compiles a harmless native plugin in a temporary directory. It tests the real loader in separate processes with mods both enabled and disabled. The test requires rustc on PATH and uses no game data.
 
 The unit harness uses synthetic data. The separate `check`, `ui` and `route` modes need a compatible local development environment. The route harness requires an explicit isolated fixture. Never point it at real saves.
 
