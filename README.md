@@ -7,14 +7,14 @@
 <p align="center"><strong>An Xbox Series compatibility layer for Windows x64</strong></p>
 
 <p align="center">
-  <a href="https://github.com/RGB-Outl4w/Chaser/releases/tag/v1.0.4"><img alt="Release v1.0.4" src="docs/badges/release.svg"></a>
+  <a href="https://github.com/RGB-Outl4w/Chaser/releases/tag/v1.0.4.1"><img alt="Release v1.0.4.1" src="docs/badges/release.svg"></a>
   <img alt="Windows 10 and 11 x64" src="docs/badges/windows.svg">
   <img alt="Launcher languages English and Russian" src="docs/badges/languages.svg">
   <a href="LICENSE"><img alt="GPL-3.0-or-later" src="docs/badges/license.svg"></a>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/RGB-Outl4w/Chaser/releases/download/v1.0.4/Chaser-1.0.4-win-x64.zip">Download for Windows</a></strong>
+  <strong><a href="https://github.com/RGB-Outl4w/Chaser/releases/download/v1.0.4.1/Chaser-1.0.4.1-win-x64.zip">Download for Windows</a></strong>
   &nbsp; · &nbsp; <a href="chaser-launcher/README.en.md">English guide</a>
   &nbsp; · &nbsp; <a href="chaser-launcher/README.ru.md">Руководство на русском</a>
   &nbsp; · &nbsp; <a href="chaser-launcher/BUILD.md">Build from source</a>
@@ -27,9 +27,9 @@ Chaser builds on [VODKA](https://github.com/skuza-oss/vodka). Our focus is consi
 
 ## What changed
 
-**1.0.4 is the current download.** The launcher adds comparison profiles for DLAA, DLSS, memory use and Frame Generation, plus clearer crash reports. Full precompilation can retain fewer pipelines using recent sessions, adaptive selection or a prediction budget. The engine includes selected VODKA 0.8.0 and 0.8.1 changes. Keep your existing caches when upgrading.
+**1.0.4.1** adds a [Mods tab](chaser-launcher/README.en.md#mods), NVIDIA Reflex 2 Frame Warp, DLSS Ray Reconstruction and additional generation multipliers on supported hardware. **Advanced → World and camera** includes draw distance, pedestrians, traffic, first person and optional weather and rain fixes. The default remains 30 rendered FPS with generation off. These experiments still need gameplay comparisons.
 
-**1.0.4.1 is in testing.** The source tree adds a [Mods tab](chaser-launcher/README.en.md#mods), NVIDIA Reflex 2 Frame Warp, DLSS Ray Reconstruction and additional generation multipliers on supported hardware. **Advanced → World and camera** includes draw distance, pedestrians, traffic, first person and optional weather and rain fixes. The default remains 30 rendered FPS with generation off. These experiments still need gameplay comparisons.
+**1.0.4** added comparison profiles for DLAA, DLSS, memory use and Frame Generation, plus clearer crash reports. Full precompilation can retain fewer pipelines using recent sessions, adaptive selection or a prediction budget. The engine includes selected VODKA 0.8.0 and 0.8.1 changes. Keep your existing caches when upgrading.
 
 ## Compatibility today
 
@@ -74,7 +74,7 @@ Start with **Balanced**. The home screen shows the output size, image mode, ray 
 
 The presets target **30 rendered FPS**. Each frame has about 33.3 ms at that rate. Scene complexity, cold caches and driver behavior can push frame times higher. Frame Generation and Frame Warp are disabled in the tested configuration. A generated frame does not advance simulation or input.
 
-- **Advanced → Experimental** offers full pipeline precompilation and 2× Frame Generation through NVIDIA DLSS, AMD FSR, Intel XeSS or OptiScaler + FSR. Both features default to Off. The Windows ZIP includes the four generation backends. Frame Warp and Ray Reconstruction use [separate optional downloads](chaser-launcher/README.en.md#frame-warp-and-ray-reconstruction). Select one method and choose **Check or set up** to verify and install its files locally. See [setup and GPU requirements](chaser-launcher/README.en.md#experimental-frame-generation).
+- **Advanced → Experimental** offers full pipeline precompilation and 2× Frame Generation through NVIDIA DLSS, AMD FSR, Intel XeSS or OptiScaler + FSR. Supported RTX 50 and Intel Arc GPUs can also try 3× or 4× with DLSS and XeSS respectively. Both features default to Off. The Windows ZIP includes the four generation backends. Frame Warp and Ray Reconstruction use [separate optional downloads](chaser-launcher/README.en.md#frame-warp-and-ray-reconstruction). Select one method and choose **Check or set up** to verify and install its files locally. See [setup and GPU requirements](chaser-launcher/README.en.md#experimental-frame-generation).
 - **Advanced → Upscaler** also offers experimental AMD FSR upscaling. It can run independently of Frame Generation.
 - **Advanced** lets you preview changes, check dependencies, select an adapter and manage profiles. Keep a working profile while experimenting.
 - **Controls** supports keyboard and mouse, controller input, contextual remapping, prompt overrides and conflict warnings. The in-game control scheme must match the selected layout.
@@ -117,6 +117,8 @@ To upgrade, close the game and launcher, back up your data and extract the compl
 Chaser Adaptive can record timing or prepare one graphics pipeline that caused a repeat wait in two clean sessions. A first encounter can still require compilation. The optional GPU trials cover early NVIDIA cache trimming, smaller heaps, draw buffer reuse and ray tracing resource lifetime. See the [player guide](chaser-launcher/README.en.md) for requirements, measurements and rollback.
 
 ## Build and test
+
+For version 1.0.4.1, start with [the tagged source](https://github.com/RGB-Outl4w/Chaser/tree/v1.0.4.1) or the [matching source archive](https://github.com/RGB-Outl4w/Chaser/releases/download/v1.0.4.1/Chaser-1.0.4.1-win-x64-source.zip). The archive includes its own build guide.
 
 Use Windows x64, MSVC C++ build tools, Windows SDK 10.0.26100.0, PowerShell 7, a .NET SDK with Roslyn, .NET Framework 4.8 and the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml). The player and source archives can be built without a game. Start at the repository root and choose an unused output path outside it.
 
