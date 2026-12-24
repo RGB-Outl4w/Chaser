@@ -1,3 +1,10 @@
+> [!IMPORTANT]
+> Due to the discontinuation of an external dependency, automatic shader preparation in Chaser v1.0.4.1 is currently unavailable. This primarily affects fresh installations or installations without a compatible shader pack.
+>
+> Existing installations with a valid, compatible shader pack remain usable. Users who already possess such a pack may select it manually in **Settings → External shader-replace folder → Browse**. Do not download replacement shader files from unverified sources.
+>
+> Chaser v1.0.5 is in active development. Restoring reliable, independent shader preparation is now a priority for the upcoming update.
+
 # Chaser 1.0.3 · Windows x64
 
 [Русская инструкция](README.ru.md) · [License](LICENSE.txt) · [Component notices](NOTICES.txt)

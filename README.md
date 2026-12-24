@@ -1,3 +1,10 @@
+> [!IMPORTANT]
+> Due to the discontinuation of an external dependency, automatic shader preparation in Chaser v1.0.4.1 is currently unavailable. This primarily affects fresh installations or installations without a compatible shader pack.
+>
+> Existing installations with a valid, compatible shader pack remain usable. Users who already possess such a pack may select it manually in **Settings → External shader-replace folder → Browse**. Do not download replacement shader files from unverified sources.
+>
+> Chaser v1.0.5 is in active development. Restoring reliable, independent shader preparation is now a priority for the upcoming update.
+
 <p align="center">
   <img src="scripts/chaser-juice.svg" alt="Chaser juice carton" width="116" height="116">
 </p>
@@ -42,7 +49,7 @@ Supply your own complete, lawfully obtained installation and compatible external
 1. Extract the entire player ZIP into an empty, writable folder on a local SSD, such as `D:\Games\Chaser`. Keep it separate from the source checkout, the game and cloud-synced folders.
 2. Run **Chaser.exe** as a normal user. Switch between English and Russian at the bottom of the sidebar.
 3. Open **Settings**. Select the external executable with **Find game**. Leave its libraries, manifest and archives together.
-4. If shaders are missing, choose **Prepare automatically** and review the download prompt. Chaser verifies and builds the pack locally without installing an SDK. For **1.0.0** or offline setup, follow the [manual instructions](https://github.com/RGB-Outl4w/Chaser/blob/v1.0.4.1/chaser-launcher/README.en.md#external-shader-files) and use **Build shaders** or **Browse**.
+4. If you already have the matching shader pack, select its **shader-replace** folder using **Browse** in **Settings**. Automatic preparation is currently unavailable in v1.0.4.1.
 5. Press **Check again**, resolve any blocking messages, select **Balanced** and press **Play**. The first launch can take longer while caches populate. Use **Alt+F4** for a normal exit and allow the launcher to finish recording the session.
 
 **NVIDIA stability** — If the launcher offers **Apply stability fix**, you can enable a larger shader heap for ChaserHost.exe. This change persists in the NVIDIA application profile. It may require administrator approval. See [setup and rollback](https://github.com/RGB-Outl4w/Chaser/blob/v1.0.4.1/chaser-launcher/README.en.md#nvidia-stability-and-optional-experiments).
