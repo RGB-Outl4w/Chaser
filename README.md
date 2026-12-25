@@ -3,7 +3,7 @@
 >
 > Existing installations with a valid, compatible shader pack remain usable. Users who already possess such a pack may select it manually in **Settings → External shader-replace folder → Browse**. Do not download replacement shader files from unverified sources.
 >
-> Chaser v1.0.5 is in active development. Restoring reliable, independent shader preparation is now a priority for the upcoming update.
+> Chaser v1.1.0 is in active development. Restoring reliable, independent shader preparation is now a priority for the upcoming update.
 
 <p align="center">
   <img src="scripts/chaser-juice.svg" alt="Chaser juice carton" width="116" height="116">
