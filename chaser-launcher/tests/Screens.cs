@@ -238,21 +238,30 @@ namespace Chaser
                         if(width==1160 && issue=="badShaders")
                         {
                             string before=Files.Hash(store.SettingsFile);
-                            bool asked=false;
-                            var timeout=DateTime.UtcNow.AddSeconds(10);
-                            var poll=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(20) };
+                            // The local pack check can finish asynchronously before
+                            // the consent dialog opens. Raise the click in a real
+                            // dispatcher context, then dismiss only the modal owned
+                            // by this test window. Never approve a download.
+                            var frame=new DispatcherFrame();
+                            var timeout=DateTime.UtcNow.AddSeconds(30);
+                            var poll=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(20)};
+                            bool asked=false,clicked=false;
                             poll.Tick+=(sender,args)=>{
-                                if(dialog!=null)
+                                if(dialog!=null && dialog.IsVisible)
                                 {
                                     asked=dialog.Title==T("prepareAuto");
                                     dialog.DialogResult=false;
                                 }
-                                if(asked || DateTime.UtcNow>timeout)poll.Stop();
+                                if((clicked && !busy && !modal) || DateTime.UtcNow>timeout)frame.Continue=false;
                             };
+                            Dispatcher.BeginInvoke(DispatcherPriority.Normal,new Action(()=>{
+                                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                                clicked=true;
+                            }));
                             poll.Start();
-                            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                            while(busy && DateTime.UtcNow<timeout)Pump();
-                            poll.Stop();
+                            try{Dispatcher.PushFrame(frame);}
+                            finally{poll.Stop();}
+                            Pump();
                             Checks.Check(asked && !busy && building==null && Files.Hash(store.SettingsFile)==before,
                                 code+" declining setup keeps settings and starts no work");
                         }
