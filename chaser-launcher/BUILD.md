@@ -1,6 +1,6 @@
-# Chaser 1.0.4.1 · Windows x64 build
+# Chaser 1.0.5 · Windows x64 build
 
-These instructions cover the 1.0.4.1 source tree. It includes the modified Rust workspace, native support code, the launcher, artwork, default controls, locked dependencies and build scripts. Keep the player ZIP and source archive available together. Neither needs a game installation to compile.
+These instructions cover the 1.0.5 source tree. It includes the modified Rust workspace, native support code, the launcher, artwork, default controls, locked dependencies and build scripts. Keep the player ZIP and source archive available together. Neither needs a game installation to compile.
 
 ## Build from the source archive
 
@@ -36,10 +36,8 @@ The unit harness uses synthetic data. The separate `check`, `ui` and `route` mod
 
 ## External inputs
 
-The optional **Prepare automatically** action fetches the pinned source ZIP after consent. If the installed DXC hashes differ, it requests the x64 redistributable compiler from [Microsoft.Windows.SDK.CPP 10.0.26100.7705](https://www.nuget.org/packages/Microsoft.Windows.SDK.CPP/10.0.26100.7705) after license confirmation. The byte range, full package and three Microsoft tools are pinned in `OnlineSetup.cs`. Change pins together only after checking signatures, reproducing the entire inventory and testing the no-SDK path. No network request is made by the build for shader setup.
+Shader setup is offline. Neither archive supplies replacement shaders. The unchanged stable inventory in `chaser-launcher/external.inventory` lists SHA-256 hashes for 108 DXIL programs, 64 view files and five interface files. A clean profile needs a compatible external folder, a personal backup or the exact local source ZIP. Source imports verify 183 inputs from revision `d29b40a85bc365f48fc734868b724cc357fd8242` and use the installed x64 Windows SDK 10.0.26100.0 compiler and libraries pinned in `ShaderSetup.cs`. Folder verification and backup recovery require no compiler.
 
-The explicit `Checks.exe online <external-test-directory>` test exercises real downloads with the SDK bypassed. Add `installed` to test the matching local compiler. These modes require network access and agreement to the Microsoft SDK terms. Normal unit tests run offline.
-
-There are no replacement programs in the player binary or this source kit. The launcher checks an existing compatible external folder or processes the separately supplied [VODKA source ZIP](https://github.com/skuza-oss/vodka/archive/d29b40a85bc365f48fc734868b724cc357fd8242.zip). The unchanged [replacement sources](https://github.com/skuza-oss/vodka/tree/d29b40a85bc365f48fc734868b724cc357fd8242/shaders/replace) have Git tree `ff309c4195ab0125cd884ad650eb8d0dfd11c126`. See `chaser-launcher/ShaderSetup.cs` for the verified local compilation path, including the conservative optimization flag on one compute program. Only those separate inputs require DXC. The engine's Windows icon build uses the SDK resource compiler.
+Run `Checks.exe recovery <external-test-directory> <verified-shader-replace-folder>` for isolated offline recovery and English/Russian WPF checks. The test writes private backups and restored copies under the test directory. Keep it outside the checkout. The separate `Checks.exe shaders <external-test-directory> <matching-local-source-zip>` mode verifies local compilation against the same inventory.
 
 For control details and storage requirements see [English](chaser-launcher/README.en.md) or [Русский](chaser-launcher/README.ru.md).

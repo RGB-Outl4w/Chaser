@@ -141,7 +141,7 @@ namespace Chaser
             if(page=="Settings" && space?.Blocked!=true)
             {
                 if(problem=="badGame"){ChooseGame();return;}
-                if(NeedsShaders){PrepareAutomatically();return;}
+                if(NeedsShaders){FindShaders();return;}
             }
             if(!NoOtherGame())return;
             if(Dirty && !Confirm(T("savePlay"),Changes(store.Saved,draft),T("savePlay")))return;

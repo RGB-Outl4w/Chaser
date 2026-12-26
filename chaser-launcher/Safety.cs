@@ -185,6 +185,10 @@ namespace Chaser
         public static string FindPack()
         {
             string story=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Chaser","Story");
+            return FindPack(story,Path.GetDirectoryName(BuiltPack));
+        }
+        internal static string FindPack(string story,string parent)
+        {
             try
             {
                 if (Directory.Exists(story))
@@ -197,7 +201,7 @@ namespace Chaser
                     }
             }
             catch (UnauthorizedAccessException) {} catch (IOException) {}
-            try { return ReadyPack(Path.GetDirectoryName(BuiltPack))??""; }
+            try { return Prepared(parent)??""; }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidDataException) { return ""; }
         }
 

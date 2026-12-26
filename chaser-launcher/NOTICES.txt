@@ -1,4 +1,4 @@
-CHASER 1.0.4.1 • Windows x64
+CHASER 1.0.5 • Windows x64
 
 Chaser is a modified VODKA compatibility layer and a separate Windows launcher.
 Chaser and VODKA are distributed under GPL-3.0-or-later. See LICENSE.txt.
@@ -24,9 +24,8 @@ driver installer, Frame Generation library or external unlocker is supplied.
 References in inherited project credits describe their original projects.
 The component list above applies to this portable build.
 
-Optional setup downloads separate VODKA sources and, when needed, Microsoft Windows SDK compiler tools with user approval.
-https://aka.ms/WinSDKLicenseURL
-https://www.nuget.org/packages/Microsoft.Windows.SDK.CPP/10.0.26100.7705
+Shader recovery works offline with compatible files supplied by the user.
+Only local source builds require a separately installed Windows SDK.
 
 Optional graphics components in the full Windows package
 NVIDIA Streamline 2.14.16 — https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16

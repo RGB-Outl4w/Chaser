@@ -49,6 +49,25 @@ namespace Chaser
             var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(bmp));
             using(var f=File.Create(System.IO.Path.Combine(Checks.Output,file+".png")))enc.Save(f);
         }
+        internal void VerifyRecoveryActions()
+        {
+            loaded=true;
+            WindowStartupLocation=WindowStartupLocation.Manual;Left=-6000;Top=-5000;
+            ShowInTaskbar=false;ShowActivated=false;Show();Pump();
+            foreach(string code in new[]{"en","ru"})
+            {
+                lang.Load(code);BuildShell();
+                foreach(bool missing in new[]{true,false})
+                {
+                    problem=missing?"badShaders":"";
+                    Navigate("Settings");Pump();
+                    bool Visible(string key)=>T(key)!=key && Descendants<Button>(pane).Any(b=>
+                        b.IsVisible && b.IsEnabled && b.ActualWidth>0 && AutomationProperties.GetName(b)==T(key));
+                    Checks.Check(Visible("buildPack") && Visible("prepareAuto")==missing &&
+                        Visible("backupPack")!=missing,code+" offline actions, missing="+missing);
+                }
+            }
+        }
         internal void VerifyScreens(Hardware h)
         {
             loaded=true;hw=h;Package.Inputs(store);space=Space.Check(store,draft);
@@ -220,12 +239,20 @@ namespace Chaser
                         {
                             string before=Files.Hash(store.SettingsFile);
                             bool asked=false;
-                            Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
-                                if(dialog==null)return;
-                                asked=dialog.Title==T("prepareAuto");
-                                dialog.DialogResult=false;
-                            }));
-                            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+                            var timeout=DateTime.UtcNow.AddSeconds(10);
+                            var poll=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(20) };
+                            poll.Tick+=(sender,args)=>{
+                                if(dialog!=null)
+                                {
+                                    asked=dialog.Title==T("prepareAuto");
+                                    dialog.DialogResult=false;
+                                }
+                                if(asked || DateTime.UtcNow>timeout)poll.Stop();
+                            };
+                            poll.Start();
+                            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            while(busy && DateTime.UtcNow<timeout)Pump();
+                            poll.Stop();
                             Checks.Check(asked && !busy && building==null && Files.Hash(store.SettingsFile)==before,
                                 code+" declining setup keeps settings and starts no work");
                         }

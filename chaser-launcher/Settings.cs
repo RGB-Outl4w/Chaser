@@ -34,7 +34,7 @@ namespace Chaser
             if(failure=="" && space?.Blocked!=true && (problem=="badGame" || NeedsShaders))
             {
                 bool select=problem=="badGame";
-                var prepare=select?Act(T("locate"),ChooseGame,true,"Folder"):Act(T("prepareAuto"),PrepareAutomatically,true);
+                var prepare=select?Act(T("locate"),ChooseGame,true,"Folder"):Act(T("prepareAuto"),FindShaders,true);
                 list.Children.Add(Box(V(Text(T(select?"firstGame":"firstShaders"),19,Amber,true,true),
                     Text(T(select?"firstGameHint":"firstShadersHint"),14,Ink,false,true).Gap(0,6),
                     prepare.Gap(0,12,0,0)),"#282331",16).Gap(0,0,0,16));
@@ -51,6 +51,8 @@ namespace Chaser
             var buttons=new List<Button> { Act(T("recheck"),async()=>await Scan(false,true,true),!NeedsShaders && problem!="badGame"),
                 Act(T("buildPack"),BuildShaders),
                 Act(T("newInstance"),NewInstance),Act(T("renameInstance"),RenameInstance) };
+            if(store.Install.Get("Shaders").Length>0 && !NeedsShaders)
+                buttons.Add(Act(T("backupPack"),BackupShaders));
             if(Directory.Exists(Path.Combine(Story,"data")) && !string.Equals(store.DataRoot,Story,StringComparison.OrdinalIgnoreCase))
                 buttons.Add(Act(T("story"),()=>UseStorage(Story)));
             list.Children.Add(Section(T("installation"),Line(T("instance"),T("instanceHint"),install),
@@ -119,12 +121,15 @@ namespace Chaser
         }
         async void ChooseShaders()
         {
-            string folder=Folder(T("packHint"));
-            if(folder==null)return;
-            if(Directory.Exists(Path.Combine(folder,"shader-replace")))folder=Path.Combine(folder,"shader-replace");
-            Package.CheckManifest(folder,"pack",true);
-            store.Install["Shaders"]=folder;store.SaveInstall();
-            await Scan(false,true,true);
+            try
+            {
+                string folder=Folder(T("packHint"));
+                if(folder==null)return;
+                if(Directory.Exists(Path.Combine(folder,"shader-replace")))folder=Path.Combine(folder,"shader-replace");
+                Package.ActivatePack(store,folder,System.Threading.CancellationToken.None);
+                await Scan(false,true,true);
+            }
+            catch(Exception e){Explain(e);}
         }
         void ChooseStorage()
         {

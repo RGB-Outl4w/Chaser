@@ -21,9 +21,9 @@ using static Chaser.Design;
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 [assembly: AssemblyTitle("Chaser")]
 [assembly: AssemblyProduct("Chaser")]
-[assembly: AssemblyVersion("1.0.4.1")]
-[assembly: AssemblyFileVersion("1.0.4.1")]
-[assembly: AssemblyInformationalVersion("1.0.4.1")]
+[assembly: AssemblyVersion("1.0.5.0")]
+[assembly: AssemblyFileVersion("1.0.5.0")]
+[assembly: AssemblyInformationalVersion("1.0.5")]
 
 namespace Chaser
 {
@@ -146,7 +146,7 @@ namespace Chaser
                 if(Dirty && !Confirm(T("unsaved"),T("discardExplain"),T("discard")))e.Cancel=true;
             };
             Closed+=(s,e)=>{tick.Stop();controller.Stop();};
-            tick.Interval=TimeSpan.FromSeconds(1); tick.Tick+=(s,e)=>Pulse();
+            tick.Interval=TimeSpan.FromSeconds(1); tick.Tick+=(s,e)=>{if(building!=null)Status();else Pulse();};
             controller.Interval=TimeSpan.FromMilliseconds(70);controller.Tick+=(s,e)=>PollPad();
             Loaded+=async(s,e)=>{
                 if(loaded)return;
@@ -293,7 +293,7 @@ namespace Chaser
             if(issue=="" && space!=null && space.Warn)msg=T("lowSpace");
             if(failure!="")msg=T(failure);
             if(pending && !running)msg=T(scanning?"detecting":"checking");
-            if(building!=null)msg=buildStatus;
+            if(building!=null)msg=buildStatus+"   "+preparationClock.Elapsed.ToString(@"hh\:mm\:ss");
             double percent=building!=null?buildFraction:0;
             if(running && metrics!=null)
             {
