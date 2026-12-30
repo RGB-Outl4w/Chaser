@@ -1,5 +1,7 @@
 > [!IMPORTANT]
-> Automatic shader preparation in v1.0.4.1 stopped working when an external dependency was discontinued. **v1.0.5 recovers compatible files you already have.** Without a matching local folder, personal backup or exact source archive and compiler, a fresh installation cannot launch the game. Avoid unverified downloads.
+> **[v1.0.6.1](https://github.com/RGB-Outl4w/Chaser/releases/tag/v1.0.6.1) is the current Windows launcher and engine update.** Install it manually over an original 1.0.5 or 1.0.4.1 installation, including one already updated to launcher 1.0.6.
+>
+> Automatic shader preparation in 1.0.4.1 depended on a discontinued service. A fresh setup still needs a compatible local shader folder, personal backup or exact local sources and compiler.
 >
 > Chaser v1.1.0 is in active development. Restoring reliable, independent shader preparation remains a priority.
 
@@ -12,17 +14,17 @@
 <p align="center"><strong>An Xbox Series compatibility layer for Windows x64</strong></p>
 
 <p align="center">
-  <a href="https://github.com/RGB-Outl4w/Chaser/releases/tag/v1.0.5"><img alt="Release v1.0.5" src="docs/badges/release.svg"></a>
+  <a href="https://github.com/RGB-Outl4w/Chaser/releases/tag/v1.0.6.1"><img alt="Release v1.0.6.1" src="docs/badges/release.svg"></a>
   <img alt="Windows 10 and 11 x64" src="docs/badges/windows.svg">
   <img alt="Launcher languages English and Russian" src="docs/badges/languages.svg">
   <a href="LICENSE"><img alt="GPL-3.0-or-later" src="docs/badges/license.svg"></a>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/RGB-Outl4w/Chaser/releases/download/v1.0.5/Chaser-1.0.5-win-x64.zip">Download for Windows</a></strong>
-  &nbsp; · &nbsp; <a href="https://github.com/RGB-Outl4w/Chaser/blob/v1.0.5/chaser-launcher/README.en.md">English guide</a>
-  &nbsp; · &nbsp; <a href="https://github.com/RGB-Outl4w/Chaser/blob/v1.0.5/chaser-launcher/README.ru.md">Руководство на русском</a>
-  &nbsp; · &nbsp; <a href="https://github.com/RGB-Outl4w/Chaser/blob/v1.0.5/chaser-launcher/BUILD.md">Build from source</a>
+  <strong><a href="https://github.com/RGB-Outl4w/Chaser/releases/download/v1.0.6.1/Chaser-1.0.6.1-win-x64.zip">Download the Windows update</a></strong>
+  &nbsp; · &nbsp; <a href="https://github.com/RGB-Outl4w/Chaser/blob/v1.0.6.1/chaser-launcher/README.en.md">English guide</a>
+  &nbsp; · &nbsp; <a href="https://github.com/RGB-Outl4w/Chaser/blob/v1.0.6.1/chaser-launcher/README.ru.md">Руководство на русском</a>
+  &nbsp; · &nbsp; <a href="https://github.com/RGB-Outl4w/Chaser/tree/v1.0.6.1#offline-build">Build from source</a>
   &nbsp; · &nbsp; <a href="#license-and-credits">Credits</a>
 </p>
 
@@ -32,7 +34,11 @@ Chaser builds on [VODKA](https://github.com/skuza-oss/vodka). Our focus is consi
 
 ## What changed
 
-**1.0.5 · Shader Recovery Update** adds offline discovery, personal ZIP backups and verified restore. Keep your existing shader folder, `User`, `Storage`, mods and caches in place. [Release notes](https://github.com/RGB-Outl4w/Chaser/releases/tag/v1.0.5)
+**1.0.6.1** pairs the redesigned launcher with an updated engine. **F9** cycles performance views and **F10** opens settings. The Chaser panel separates native FPS from estimated presentation rate under frame generation. This update also changes frame pacing, pipeline preparation under memory pressure and GPU resource lifetimes. [Release notes](https://github.com/RGB-Outl4w/Chaser/releases/tag/v1.0.6.1)
+
+**1.0.6** introduced the six-page launcher, capability-aware presets and manual PortWatch setup.
+
+**1.0.5 · Shader Recovery Update** added offline discovery, personal ZIP backups and verified restore. Keep your existing shader folder, `User`, `Storage`, mods and caches in place. [Release notes](https://github.com/RGB-Outl4w/Chaser/releases/tag/v1.0.5)
 
 **1.0.4.1** added a [Mods tab](https://github.com/RGB-Outl4w/Chaser/blob/v1.0.5/chaser-launcher/README.en.md#mods), NVIDIA Reflex 2 Frame Warp, DLSS Ray Reconstruction and additional generation multipliers on supported hardware. **Advanced → World and camera** includes draw distance, pedestrians, traffic, first person and optional weather and rain fixes. The default remains 30 rendered FPS with generation off. These experiments still need gameplay comparisons.
 
@@ -42,15 +48,15 @@ Chaser builds on [VODKA](https://github.com/skuza-oss/vodka). Our focus is consi
 
 The architecture can be extended to a variety of games. **Version 1.0.x supports one tested Xbox Series build.** The loader, import mappings, shader replacements and input profiles still depend on that build. A different executable, region or update can require new engineering and testing. Chaser checks the selected installation before launch.
 
-Supply your own complete, lawfully obtained installation and compatible external shader files. Keep them outside this repository. The player archive contains the launcher and its runtime dependencies. It contains no game, system image, saves, screenshots or compiled replacement pack.
+Supply your own complete, lawfully obtained installation and compatible external shader files. Keep them outside this repository. The update includes the launcher and engine and relies on your existing runtime libraries. It contains no game, system image, saves, screenshots or compiled replacement pack.
 
 ## Start playing
 
-1. Extract the entire player ZIP into an empty, writable folder on a local SSD, such as `D:\Games\Chaser`. Keep it separate from the source checkout, the game and cloud-synced folders.
-2. Run **Chaser.exe** as a normal user. Switch between English and Russian at the bottom of the sidebar.
+1. If you need the original runtime libraries, start with the [1.0.5 base package](https://github.com/RGB-Outl4w/Chaser/releases/tag/v1.0.5). Close Chaser and the game. Back up `User`, `Storage`, the launcher and `Engine/ChaserHost.exe`. Extract the 1.0.6.1 ZIP, then drag the **contents** of Chaser-win-x64 into the folder containing your existing Chaser.exe. Merge folders and replace matching files. Keep the remaining Engine files, Components, license notices and local shaders. The 1.0.6 updater expects a different package layout.
+2. Run **Chaser.exe** as a normal user. Hold Shift to bypass direct launch. Confirm that the launcher shows **1.0.6.1**.
 3. Open **Settings**. Select the external executable with **Find game**. Leave its libraries, manifest and archives together.
-4. If shaders are missing, choose **Find Shaders** or browse to your compatible `shader-replace` folder. Choose **Settings → Import ZIP** to restore a personal backup. See [offline shader recovery](https://github.com/RGB-Outl4w/Chaser/blob/v1.0.5/chaser-launcher/README.en.md#external-shader-files).
-5. Press **Check again**, resolve any blocking messages, select **Balanced** and press **Play**. The first launch can take longer while caches populate. Use **Alt+F4** for a normal exit and allow the launcher to finish recording the session.
+4. If shaders are missing, choose **Find Shaders** or browse to your compatible `shader-replace` folder. Choose **Settings → Import ZIP** to restore a personal backup. See [offline shader recovery](https://github.com/RGB-Outl4w/Chaser/blob/v1.0.6.1/chaser-launcher/README.en.md#local-shader-recovery).
+5. Press **Check again**, resolve any blocking messages, keep your existing profile or start with **Balanced** and press **Play**. The first launch can take longer while caches populate. Use **Alt+F4** for a normal exit and allow the launcher to finish recording the session.
 
 **NVIDIA stability** — If the launcher offers **Apply stability fix**, you can enable a larger shader heap for ChaserHost.exe. This change persists in the NVIDIA application profile. It may require administrator approval. See [setup and rollback](https://github.com/RGB-Outl4w/Chaser/blob/v1.0.5/chaser-launcher/README.en.md#nvidia-stability-and-optional-experiments).
 
@@ -70,7 +76,7 @@ These are the tested conditions and prerequisites. Hardware detection alone cann
 
 ### Choose a profile
 
-Start with **Balanced**. The home screen shows the output size, image mode, ray tracing and frame generation selection. Use **Check or set up** there to verify optional components. On supported non-RTX adapters, selecting Balanced uses the game upscaler. Performance and Quality offer experimental FSR. The measurements below are from the RTX reference system.
+**Balanced** is the starting choice for new users. Performance, Balanced and Quality adapt to the selected adapter. Review the effective settings on Home. Hardware-specific and custom profiles remain separate. The table shows earlier measurements on the RTX reference system. Your actual resolution can vary.
 
 | Profile | Measured internal resolution at 1080p | Use it when… |
 | --- | --- | --- |
@@ -88,7 +94,7 @@ The presets target **30 rendered FPS**. Each frame has about 33.3 ms at that rat
 - **Performance** shows local session results, including frame-time tails, startup, memory peaks and pipeline waits. Compare the same route with the same cache state. The first visit and a warm repeat answer different questions.
 - **F10** opens the in-game panel. The optional Chaser theme is experimental. Panel labels are currently English.
 
-### Using mods in 1.0.5
+### Using mods
 
 1. Back up your saves. Open **Mods** and drop one extracted Windows x64 DLL or ASI onto the tab. Choose **Install mod** to browse instead.
 2. Enable or disable individual plugins. Choose **Update** and pick a newer file with the same name. **Restore plugin** brings back the latest backup.
@@ -109,7 +115,7 @@ One measured Story profile used **3.25 GiB**. A first file check prepared about 
 
 The launcher checks the actual storage and settings drives. At default settings it warns below 16 GiB and blocks a fresh launch below 4.5 GiB. It accounts for existing caches, checks space during play and leaves user data intact. Changing the storage path selects a different folder without moving your existing files.
 
-To upgrade, close the game and launcher, back up your data and extract the complete new player ZIP over the installation. Keep your existing `User` and `Storage` directories. If you selected external storage, back up that location separately.
+If you selected external storage, back up that location separately. For rollback, close the game and Chaser and restore your backed-up launcher and engine together. Keep any more recent saves.
 
 ## How Chaser works
 
@@ -125,19 +131,18 @@ Chaser Adaptive can record timing or prepare one graphics pipeline that caused a
 
 ## Build and test
 
-For version 1.0.5, start with [the tagged source](https://github.com/RGB-Outl4w/Chaser/tree/v1.0.5) or the [matching source archive](https://github.com/RGB-Outl4w/Chaser/releases/download/v1.0.5/Chaser-1.0.5-win-x64-source.zip). The archive includes its own build guide.
-
-Use Windows x64, MSVC C++ build tools, Windows SDK 10.0.26100.0, PowerShell 7, a .NET SDK with Roslyn, .NET Framework 4.8 and the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml). The player and source archives can be built without a game. Start at the repository root and choose an unused output path outside it.
+For version 1.0.6.1, start with [the tagged source](https://github.com/RGB-Outl4w/Chaser/tree/v1.0.6.1) or the [matching source archive](https://github.com/RGB-Outl4w/Chaser/releases/download/v1.0.6.1/Chaser-1.0.6.1-win-x64-source.zip). Follow the [offline build instructions](https://github.com/RGB-Outl4w/Chaser/tree/v1.0.6.1#offline-build) to prepare your Windows toolchain and locked dependencies.
 
 ```powershell
-cargo fetch --locked --target x86_64-pc-windows-msvc
-.\scripts\get-runtimes.ps1 -Destination "$PWD\target\chaser" -Components D3D12,DLSS,SDL3
-.\scripts\build-chaser-launcher.ps1 -BuildEngine -Package -Output 'D:\Builds\Chaser-x64'
+.\scripts\build-engine.ps1
+.\scripts\build-chaser-launcher.ps1 -Output 'D:\Builds\Chaser-win-x64'
 ```
 
-These commands build the core player. To include the optional graphics libraries, pass `-ComponentDirectory` as described in the [build guide](https://github.com/RGB-Outl4w/Chaser/blob/v1.0.5/chaser-launcher/BUILD.md#optional-graphics-components). The packaging script checks the runtime files and uses [external.inventory](https://github.com/RGB-Outl4w/Chaser/blob/v1.0.5/chaser-launcher/external.inventory) for shader filenames and hashes. See the [build guide](https://github.com/RGB-Outl4w/Chaser/blob/v1.0.5/chaser-launcher/BUILD.md) for offline preparation and verification. The older [upstream launcher](launcher) is retained for compatibility. The Windows player uses the separate WPF launcher.
+Use the resulting launcher and engine together with the original support libraries. The [shader inventory](https://github.com/RGB-Outl4w/Chaser/blob/v1.0.6.1/chaser-launcher/external.inventory) lists verified filenames and hashes.
 
-For a focused source check, run the following from the same directory.
+### Development checks on main
+
+The following checks use the development checkout and its separate fixtures.
 
 ```powershell
 cargo test --locked -p larp-gpu --features chaser --lib -- shader_replace
