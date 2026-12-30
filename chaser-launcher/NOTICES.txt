@@ -1,0 +1,89 @@
+CHASER 1.0.6 • Windows x64 launcher update
+
+Chaser is a separate Windows launcher for the VODKA-derived compatibility layer.
+This modified launcher is provided under GPL-3.0-or-later. See LICENSE.txt and
+the corresponding launcher source ZIP in this release. The original Chaser icon
+and landscape artwork are included. Changes include the Windows interface,
+profiles, session reporting, offline recovery and engine checks.
+
+This archive supplies no engine, game, shader payload or vendor runtime.
+Keep the installed NOTICES.txt and all existing component licenses. The credits
+below also cover the broader project's lineage and optional components.
+References to runtimes and engine features describe their respective projects.
+
+VODKA contributors
+https://git.gtahub.st/skuza/vodka
+LarpCity contributors
+https://github.com/gamingwithhomie69/larpcity
+Chaser includes compatible source adaptations and independently implemented
+changes informed by VODKA through v0.9.2, commit
+330ec3044bb28214297d22537148ecd81efd78fd. Source files retain their notices.
+
+Thanks to skuzadev and the contributors and reporters credited for v0.9.2,
+including Chris346logo, PengVIn and
+Cuk-o, HombaGay420, Jingol, Lucas_M54, Nikita-P, Skila, Spood, TheSlider,
+anlegame, anth_iv, ash, forbe, ge1st, hombagay, jfm1894, kstaff123,
+lighterme, maxedouttech, mkipp77-labs, newpdv, sanjxz54, tckqt, timsan,
+troyhayes, twinsticks, xafters.
+
+Raw Reflections (#5285) by tomk134 builds on larp-more-better and Beer from
+Foxhound (GPL-3.0-or-later) and earlier findings by freyandere (#5090).
+Reflection distance capture (#4029) and the shadow tile fixes credit hodenbaer.
+Selective pipeline prediction adapts skuzadev's VODKA implementation
+and the transition and related-state work by @frizzynero (Whiskey v0.1.1).
+Recorded quad-key reuse credits mlmarcus (LarpCity #2905).
+Driving texture refinement follows skuzadev's implementation, with credit
+to Jarvis-69 and the bogdy fork for identifying the speed limit.
+Thanks to skuzadev and the contributors to VODKA v0.9.1, including
+man4red, HabibX34, Ibn-batutta, xicvz, fantastic-candy, fromthemoonx,
+ToLIManl, Proudnoob4, Lucaslenny22, DavidAlexIlie, MiB119, Iridreth,
+jermsjerms, harkis123, JoshTheGameDev, silverspell03, James-bb-ALT,
+somacoder, adwen-007, HombaGay420, rdj415, tckqt, troyhayes, rodziggy,
+sanleesam, BeBanana1, BoogieWoogie23 and the other authors and testers.
+https://git.gtahub.st/skuza/vodka/releases/tag/v0.9.1
+
+The unmodified vendor components have separate license terms.
+Microsoft Direct3D 12 Agility SDK 1.620.2 — Engine\D3D12\LICENSE*.txt
+SDL 3.4.20 — Engine\sdl3-license.txt
+NVIDIA DLSS Super Resolution 310.9.16 — Engine\dlss\LICENSE.txt
+
+No game installation, game art, save, shader replacement payload, shader cache,
+driver installer, Neural Rendering model or external unlocker is supplied.
+References in inherited project credits describe their original projects.
+These files belong to the separately installed engine.
+
+Shader recovery accepts verified local files only. No compiler is bundled.
+https://aka.ms/WinSDKLicenseURL
+https://www.nuget.org/packages/Microsoft.Windows.SDK.CPP/10.0.26100.7705
+
+Optional graphics components in the full Windows package
+NVIDIA Streamline 2.14.16 — https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16
+AMD FidelityFX SDK 2.4.0 — https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK
+Intel XeSS SDK 3.0.2 and XeLL — https://github.com/intel/xess/releases/tag/v3.0.2
+OptiScaler 0.9.5 (GPL-3.0) — https://github.com/optiscaler/OptiScaler/releases/tag/v0.9.5
+These independent components retain their own license terms. See the license
+files in Components\Streamline, Components\FSR, Components\XeSS and
+Components\OptiScaler. NVIDIA DLSS and NVIDIA Reflex are for NVIDIA GPUs.
+Chaser includes its own configuration for the unmodified OptiScaler plugin.
+
+OptiScaler 0.9.5 corresponding source and build files
+https://github.com/optiscaler/OptiScaler/tree/90d9568d576d93ebb2d6c1c207596d21e9900651
+To obtain the matching source including the pinned dependencies, run
+git clone https://github.com/optiscaler/OptiScaler.git
+cd OptiScaler
+git checkout 90d9568d576d93ebb2d6c1c207596d21e9900651
+git submodule update --init --recursive
+The GPLv3 license is included beside OptiScaler.dll.
+Portions of this software are copyright © 1996–2026 The FreeType Project
+(www.freetype.org). All rights reserved. See FTL.TXT.
+
+The optional Frame Warp and Ray Reconstruction libraries are imported separately
+by the player and remain subject to their respective NVIDIA terms. The Mods tab ships
+without community game plugins. The rain fix adapts VODKA e71f45ab, with work by kGierek,
+Enlil and KetcappDev. See the source file apps/larp/src/rain.rs for provenance.
+
+Graphics and input changes derive from VODKA v0.9.0, including work by
+the authors and reviewers named in its changelog and source files.
+https://git.gtahub.st/skuza/vodka/src/commit/e71f45ab581e2a6e4562e3dd4413ee72a29add5b/CHANGELOG.md
+DriveLab (MIT) identified the cinematic bar setting for the supported build.
+https://codefloe.com/eswrg1243124srg/DriveLab
