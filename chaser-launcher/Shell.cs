@@ -21,9 +21,9 @@ using static Chaser.Design;
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 [assembly: AssemblyTitle("Chaser")]
 [assembly: AssemblyProduct("Chaser")]
-[assembly: AssemblyVersion("1.0.6.0")]
-[assembly: AssemblyFileVersion("1.0.6.0")]
-[assembly: AssemblyInformationalVersion("1.0.6")]
+[assembly: AssemblyVersion("1.0.6.1")]
+[assembly: AssemblyFileVersion("1.0.6.1")]
+[assembly: AssemblyInformationalVersion("1.0.6.1")]
 
 namespace Chaser
 {

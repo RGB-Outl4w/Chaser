@@ -1,14 +1,13 @@
-# Chaser 1.0.6 · Windows launcher update
+# Chaser 1.0.6.1 · Windows launcher and engine
 
-For original Windows x64 **1.0.5** and **1.0.4.1** with complete matching Engine and Components directories. You still need your lawfully obtained local game, the supported build and the 177-file stable shader inventory. The update supplies no game files, engine, compiler or shader payload.
+Upgrade an existing original Windows x64 1.0.4.1, 1.0.5 or 1.0.6 installation. Keep your matching Engine support DLLs, Components and verified 177-file local shader inventory. You need your own supported game. No replacement shaders or vendor libraries are included.
 
 ## Drag and drop
 
-1. Close the game and Chaser. Back up your launcher, Languages, User and Storage before updating.
-2. Extract the update ZIP. Open the folder containing Chaser.exe and drag its **contents** onto the existing folder that contains Chaser.exe. Accept the matching file replacements. Keep Engine, Components, User, Storage, the shader directory and component notices. Avoid nesting an extra launcher directory. Never merge stable and private preview packages.
-3. Start Chaser from that folder. Hold Shift to bypass direct launch. Confirm version 1.0.6 and your current profile. If the engine check fails, restore the original complete compatible distribution. Do not mix individual DLLs from different builds.
-
-For rollback, close Chaser and restore your backed-up launcher files. Keep any more recent saves. Do not run two installations against a shared writable save directory.
+1. Close Chaser and the game. Back up the files you will replace, including Engine/ChaserHost.exe, and your User and Storage folders.
+2. Extract the player ZIP. Drag the **contents** of Chaser-win-x64 into the folder containing your existing Chaser.exe. Merge folders and replace matching files. Keep the remaining Engine files, Components, local shaders and license notices. Do not mix stable and preview installations. Use this method for the move from 1.0.6 because its updater expects a different package layout.
+3. Hold Shift to bypass direct launch. Check version 1.0.6.1 and your profile. In Advanced enable the Chaser in-game overlay, then restart the game. F9 cycles off, simple and full statistics. F10 opens settings. Output (est.) estimates presentation rate during generation. Native FPS measures rendered frames.
+4. To roll back, close the game and Chaser and restore your backed-up launcher and engine together. Keep newer saves. Do not share writable save directories.
 
 ## Start here
 
@@ -24,4 +23,4 @@ Choose Find Shaders or select your existing compatible shader-replace folder. Ba
 
 PortWatch is a manual test preset. Require a real 3840 × 2160 desktop and output, 2560 × 1440 actual render, hardware ray tracing and Quality upscaling. DSR or VSR can expose the output mode. Confirm internal resolution independently when telemetry is incomplete, especially with a nominal 67% scale. Disable all frame generation, external interpolation, NIS and RSR. Never certify a run from the preset alone. A safety stop, missing evidence, fallback or wrong resolution invalidates it. The prior 4K lab run stopped below the 256 MiB free VRAM floor. No score was obtained.
 
-The existing engine controls the in-game overlay and available counters. Automatic timed testing and controls requiring newer host telemetry are disabled. NVIDIA multi-frame options through 4× depend on hardware and verified local components. Support detection is not a cross-vendor gameplay test. No experimental shader production or Native renderer is enabled in this update.
+The engine adds GPU resource lifetime checks, pipeline preparation headroom, pacing changes and optional texture filtering. Automatic timed testing and controls requiring newer host telemetry are disabled. NVIDIA multi-frame options through 4× depend on hardware and verified local components. Support detection is not a cross-vendor gameplay test. No experimental shader production or Native renderer is enabled in this update.

@@ -151,7 +151,7 @@ namespace Chaser
                 if (!File.Exists(p)) throw new InvalidDataException(type=="pack" && !p.EndsWith(".dxil") ? "missingSidecar" : error);
                 Files.Plain(p);
                 string hash=Files.Hash(p);
-                if (hash!=row[2] && !StableHost.Compatible(type,row[1],hash)) throw new InvalidDataException(error);
+                if (hash!=row[2]) throw new InvalidDataException(error);
                 expected.Add(Path.GetFullPath(p));
             }
             if (expected.Count==0) throw new InvalidDataException(error);

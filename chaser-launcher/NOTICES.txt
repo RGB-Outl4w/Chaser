@@ -1,12 +1,13 @@
-CHASER 1.0.6 • Windows x64 launcher update
+CHASER 1.0.6.1 • Windows x64 launcher and engine update
 
-Chaser is a separate Windows launcher for the VODKA-derived compatibility layer.
-This modified launcher is provided under GPL-3.0-or-later. See LICENSE.txt and
-the corresponding launcher source ZIP in this release. The original Chaser icon
+Chaser includes a VODKA-derived compatibility layer and a separate Windows launcher.
+This modified launcher and engine are provided under GPL-3.0-or-later. See LICENSE.txt and
+the corresponding source ZIP in this release. The original Chaser icon
 and landscape artwork are included. Changes include the Windows interface,
-profiles, session reporting, offline recovery and engine checks.
+profiles, session reporting, offline recovery, engine checks, performance panels,
+GPU resource ownership, texture filtering, pacing and memory safeguards.
 
-This archive supplies no engine, game, shader payload or vendor runtime.
+This archive supplies no game, shader payload or vendor runtime.
 Keep the installed NOTICES.txt and all existing component licenses. The credits
 below also cover the broader project's lineage and optional components.
 References to runtimes and engine features describe their respective projects.
@@ -50,7 +51,7 @@ NVIDIA DLSS Super Resolution 310.9.16 — Engine\dlss\LICENSE.txt
 No game installation, game art, save, shader replacement payload, shader cache,
 driver installer, Neural Rendering model or external unlocker is supplied.
 References in inherited project credits describe their original projects.
-These files belong to the separately installed engine.
+Keep the support libraries and their notices from your existing installation.
 
 Shader recovery accepts verified local files only. No compiler is bundled.
 https://aka.ms/WinSDKLicenseURL

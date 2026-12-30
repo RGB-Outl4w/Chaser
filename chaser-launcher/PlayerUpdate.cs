@@ -62,11 +62,10 @@ namespace Chaser
         internal string Version;
         Downloads.Asset asset;
         const long Limit=512L*1024*1024;
+        // A matched app update leaves optional catalogs, vendor components and saves alone.
         static readonly string[] Core={
-            "Chaser.exe","LICENSE.txt","NOTICES.txt","ProviderCatalog.json","ProviderCatalog.json.sig",
-            "README.en.md","README.ru.md","Languages/en.ini","Languages/ru.ini","Engine/ChaserHost.exe",
-            "Engine/sdl3-license.txt","Engine/SDL3.dll","Engine/D3D12/D3D12Core.dll",
-            "Engine/D3D12/LICENSE-CODE.txt","Engine/D3D12/LICENSE.txt","Engine/dlss/LICENSE.txt","Engine/dlss/nvngx_dlss.dll"
+            "Chaser.exe","LICENSE.txt","Launcher-NOTICES.txt","README.en.md","README.ru.md",
+            "Languages/en.ini","Languages/ru.ini","Engine/ChaserHost.exe"
         };
         static void Require(bool ok){if(!ok)throw new InvalidDataException("updateFailed");}
 

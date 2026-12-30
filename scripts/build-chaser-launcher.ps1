@@ -1,6 +1,6 @@
-# Chaser launcher update. No engine build, network access or local game data.
+# Package a matching Chaser launcher and host. No network or local game inputs.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Output,[switch]$Tests)
+param([Parameter(Mandatory)][string]$Output,[switch]$Tests,[string]$Engine)
 $ErrorActionPreference='Stop'
 $root = Split-Path $PSScriptRoot
 $src = Join-Path $root 'chaser-launcher'
@@ -16,8 +16,14 @@ try {
 $null = New-Item -ItemType Directory -Path $out,"$out\Languages" -Force
 $utf = New-Object Text.UTF8Encoding($false)
 
+if(!$Engine){$Engine="$root\target\portable\x86_64-pc-windows-msvc\release\vodka.exe"}
+if(!(Test-Path -LiteralPath $Engine -PathType Leaf)){throw 'Build the portable engine first.'}
+$null=New-Item -ItemType Directory -Path "$out\Engine"
+Copy-Item -LiteralPath $Engine -Destination "$out\Engine\ChaserHost.exe"
+$hostHash=(Get-FileHash -LiteralPath "$out\Engine\ChaserHost.exe").Hash
 $rows=@(Get-Content -LiteralPath "$src\engine.inventory")
-if ($rows.Count -ne 8) { throw 'Invalid engine inventory.' }
+if ($rows.Count -ne 7) { throw 'Invalid engine inventory.' }
+$rows+=@("engine|ChaserHost.exe|$hostHash")
 # Read only the reviewed filenames and digests. Source and player builds share this list.
 foreach ($line in [IO.File]::ReadAllLines("$src\external.inventory")) {
     if ($line -cnotmatch '^(source|pack)\|[a-z0-9._-]+\.(dxil|hlsl|hlsli|interface|views)\|[A-F0-9]{64}$') { throw 'Invalid inventory.' }
@@ -56,6 +62,7 @@ if ($Tests) {
     Remove-Item -LiteralPath $temp
 }
 Copy-Item -LiteralPath "$root\LICENSE" -Destination "$out\LICENSE.txt"
-Copy-Item -LiteralPath "$src\NOTICES.txt" -Destination "$out\Launcher-NOTICES.txt"
+. "$PSScriptRoot\chaser-notices.ps1"
+Write-ChaserNotices -Root $root -Destination "$out\Launcher-NOTICES.txt"
 
 foreach ($guide in "README.en.md","README.ru.md") { Copy-Item -LiteralPath "$src\$guide" -Destination $out }

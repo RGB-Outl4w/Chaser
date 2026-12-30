@@ -68,7 +68,7 @@ namespace Chaser
                         p["Upscaler"]==(supported && gpu.Rtx?"dlss":"off") &&
                         p["Reflex"]==(supported && gpu.Rtx?"on":"off") &&
                         p["Ray"]==(i!=0 && (gpu==adapters[0] || gpu==adapters[2])?"hardware":"off") &&
-                        p["Texture"]==(i==0?"1":"0") && !p.On("Aniso"),test+"effective settings");
+                        p["Texture"]==(i==0?"1":"0") && p.On("Aniso")== (i==2),test+"effective settings");
                     Check(new[]{"Output","Vsync","Mode","Layout","Panel","Cache","Skip","bind.Hybrid.A","bind.Stock.A","Future.Preference"}
                         .All(k=>p[k]==sample[k]) && Universal.Resolve(p,gpu).Same(p),test+"preferences and bindings");
                     var fallback=Universal.Resolve(p,adapters[4]);

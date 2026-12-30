@@ -174,6 +174,8 @@ namespace Chaser
         {
             var asset=new Downloads.Asset{name="Chaser-1.10.0-win-x64.zip",size=500,digest="sha256:"+new string('b',64)};
             var release=new Downloads.Release{tag_name="v1.10.0",assets=new[]{asset}};
+            Check(PlayerUpdate.Select(new Downloads.Release{tag_name="v1.0.6.1",assets=new[]{new Downloads.Asset{
+                name="Chaser-1.0.6.1-win-x64.zip",size=500,digest=asset.digest}}},"1.0.6").Version=="1.0.6.1","four-part update");
             Check(PlayerUpdate.Select(release,"1.9.9.1").Version=="1.10.0","numeric update ordering");
             Check(PlayerUpdate.Select(release,"1.10.0")==null &&
                   PlayerUpdate.Select(release,"1.10.0-preview.19")==null &&
@@ -234,18 +236,19 @@ namespace Chaser
             Check(NvidiaProfile.ShouldOffer(nvPrefs,"nvMissing",()=>0) &&
                 !NvidiaProfile.ShouldOffer(nvPrefs,"nvActive",()=>0) &&
                 !NvidiaProfile.ShouldOffer(nvPrefs,"nvUnknown",()=>0),"only a verified missing setting warrants a repeat prompt");
-            const string earlier="8B4F7211EB5087B8C07A4AEEB662CFDEC5FDEF81670E4553629D4EB308A10B61";
-            Check(StableHost.Compatible("engine","ChaserHost.exe",earlier) &&
-                !StableHost.Compatible("engine","ChaserHost.exe",earlier.Substring(1)) &&
-                !StableHost.Compatible("pack","ChaserHost.exe",earlier) &&
-                !StableHost.Compatible("engine","SDL3.dll",earlier),"1.0.4.1 exact host exception only");
             var stablePlan=new System.Diagnostics.ProcessStartInfo();
             stablePlan.EnvironmentVariables["LARP_FRAME_GENERATION"]="3";
             stablePlan.EnvironmentVariables["LARP_ANISO_16"]="1";
+            stablePlan.EnvironmentVariables["LARP_FRAME_PACING"]="1";
+            stablePlan.EnvironmentVariables["LARP_SECONDARY_MIP_BIAS"]="soft";
+            stablePlan.EnvironmentVariables["LARP_RR_RAW"]="1";
             StableHost.Filter(stablePlan);
             Check(stablePlan.EnvironmentVariables["LARP_FRAME_GENERATION"]=="3" &&
-                stablePlan.EnvironmentVariables["LARP_ANISO_16"]==null &&
-                !StableHost.Supports("Aniso") && !StableHost.TimedBenchmark,"stable engine capabilities");
+                stablePlan.EnvironmentVariables["LARP_ANISO_16"]=="1" &&
+                stablePlan.EnvironmentVariables["LARP_FRAME_PACING"]=="1" &&
+                stablePlan.EnvironmentVariables["LARP_SECONDARY_MIP_BIAS"]=="soft" &&
+                stablePlan.EnvironmentVariables["LARP_RR_RAW"]==null &&
+                StableHost.Supports("Aniso") && StableHost.Supports("Surface") && StableHost.Supports("Pacing") && !StableHost.Supports("RawReflections") && !StableHost.TimedBenchmark,"stable engine capabilities");
             Console.WriteLine("Driver readback "+NvidiaProfile.State());
             var staging=Path.Combine(Output,"cancel-"+Files.Id());
             using(var cancel=new CancellationTokenSource())

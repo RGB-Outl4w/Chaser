@@ -56,7 +56,7 @@ namespace Chaser
                 if(metadata ? hop!=0 : site ? (hop!=0 || !ModSearch.AllowedPage(u)) : !Allowed(u,hop!=0))throw new InvalidDataException("downloadFailed");
                 var req=(HttpWebRequest)WebRequest.Create(u);
                 req.AllowAutoRedirect=false;
-                req.UserAgent="Chaser/1.0.6";
+                req.UserAgent="Chaser/1.0.6.1";
                 req.Timeout=25000;req.ReadWriteTimeout=25000;
                 using(var response=(HttpWebResponse)req.GetResponse())
                 {

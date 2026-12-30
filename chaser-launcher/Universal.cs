@@ -81,6 +81,7 @@ namespace Chaser
                 next["Scale"]=tier=="Performance"?"balanced":tier=="Quality"?"ultra":"quality";
             }
             if(tier=="Performance")next["Texture"]="1";
+            if(tier=="Quality")next["Aniso"]="1";
             return next;
         }
         // A new installation keeps the old first-run values until discovery.
